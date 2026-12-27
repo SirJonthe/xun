@@ -256,6 +256,7 @@ bool Monitor::HandlePacket(const Packet &msg)
 			m_cy = 0;
 			m_cx = 0;
 			m_scroll = 0;
+			return true;
 		case MSG_TXTMODE_LOADFONTMETA:
 			Info("Got font meta data");
 			if (msg.header[Device::Packet::HEADER_SIZE] == 8) {

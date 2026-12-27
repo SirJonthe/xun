@@ -313,8 +313,10 @@ auto __gets_buf_n   = 0;
 auto __gets_loop    = 0;
 auto __gets_secret  = 0;
 auto __gets_mode    = 0;
+auto __kb_pending[PACKET_PAYLOAD_CAP];
+auto __kb_pending_n = 0;
 
-__handle_kb(header_ptr, data_ptr)
+__consume_keys(data_ptr, size)
 {
 	auto i           = 0;
 	auto key_chars_n = 0;
@@ -324,46 +326,41 @@ __handle_kb(header_ptr, data_ptr)
 	key_chars[0] = '\b';
 	++key_chars_n;
 	
-	while (i < header_ptr[PACKET_HEADER_SIZE] && (__gets_buf_n - 1) < __gets_buf_max && __gets_loop) { 
-		
-		if (data_ptr[i] == KB_MOD_SHIFT) {
-			__gets_mode = (data_ptr[i+1] & 1);
-		} else if (data_ptr[i+1] & 1) {
-			
-			auto ch = __kblayout[__gets_mode][data_ptr[i]];
-			
-			if (key_chars_n == 0 || key_chars[key_chars_n - 1] != ch || ch == '\b') { // This deduplicates some repeated inputs (not sure why I have to make an exception for backspace, but if I don't then it seems to drop all backspace inputs)
-				if (ch != '\n') {
-					if (ch != '\b') {
-						if (__gets_secret) {
-							key_chars[key_chars_n] = '*';
-						} else {
-							key_chars[key_chars_n] = ch;
-						}
-						++key_chars_n;
-					} else if (__gets_buf_n > 1) {
-						key_chars[key_chars_n] = ch;
-						++key_chars_n;
-					}
+	while (i + 1 < size && __gets_loop) {
+		auto key = data_ptr[i];
+		auto pressed = data_ptr[i+1] & 1;
+		i += 2;
+		if (key == KB_MOD_SHIFT) {
+			__gets_mode = pressed;
+		} else if (pressed && key < KB_MOD_SHIFT) {
+			auto ch = __kblayout[__gets_mode][key];
+			if (ch == '\n') {
+				__gets_loop = 0;
+			} else if (ch == '\b') {
+				if (__gets_buf_n > 0) {
+					--__gets_buf_n;
+					key_chars[key_chars_n++] = ch;
+				}
+			} else {
+				__gets_buf[__gets_buf_n++] = ch;
+				if (__gets_secret) {
+					key_chars[key_chars_n++] = '*';
 				} else {
+					key_chars[key_chars_n++] = ch;
+				}
+				if (__gets_buf_n == __gets_buf_max) {
 					__gets_loop = 0;
 				}
-
-				if (ch != '\b') {
-					__gets_buf[__gets_buf_n-1] = ch;
-					__gets_buf[__gets_buf_n] = 0;
-					++__gets_buf_n;
-				} else if (__gets_buf_n > 1) {
-					--__gets_buf_n;
-					__gets_buf[__gets_buf_n] = 0;
-				}
 			}
+			__gets_buf[__gets_buf_n] = 0;
 		}
-		i += 2;
 	}
 
-	if ((__gets_buf_n - 1) >= __gets_buf_max) {
-		__gets_loop = 0;
+	// A single packet can contain the start of the next line.
+	__kb_pending_n = 0;
+	while (i + 1 < size) {
+		__kb_pending[__kb_pending_n++] = data_ptr[i++];
+		__kb_pending[__kb_pending_n++] = data_ptr[i++];
 	}
 	if (__gets_loop) {
 		key_chars[key_chars_n] = '\#ff ';
@@ -373,17 +370,23 @@ __handle_kb(header_ptr, data_ptr)
 	d_printf(key_chars, NULL);
 }
 
+__handle_kb(header_ptr, data_ptr)
+{
+	if (header_ptr[PACKET_HEADER_SIZE] <= PACKET_PAYLOAD_CAP) {
+		__consume_keys(data_ptr, header_ptr[PACKET_HEADER_SIZE]);
+	}
+}
+
 d_gets(buf, n)
 {
 	if (buf == NULL || n < 2) {
 		return 0;
 	}
 	__gets_buf     = buf;
-	__gets_buf_max = n;
-	__gets_buf_n   = 1;
+	__gets_buf_max = n - 1; // Reserve space for the terminator.
+	__gets_buf_n   = 0;
 	__gets_buf[0]  = 0;
 	__gets_loop    = 1;
-	__gets_mode    = 0;
 	
 	auto prev_irq_fn = irq_get(KB_IRQ_STATE);
 	irq_set(KB_IRQ_STATE, __handle_kb);
@@ -395,6 +398,9 @@ d_gets(buf, n)
 		d_printf(caret_ch, NULL);
 	}
 
+	if (__kb_pending_n > 0) {
+		__consume_keys(__kb_pending, __kb_pending_n);
+	}
 	while (__gets_loop) {
 		hwwait_sweep(pkt, pkt + PACKET_PAYLOAD);
 	}

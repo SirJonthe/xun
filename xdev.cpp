@@ -55,7 +55,8 @@ uint32_t Device::MessageQueue::GetSize( void ) const
 
 bool Device::MessageQueue::IsFull( void ) const
 {
-	return GetSize() == CAPACITY;
+	// Equal indices mean empty, so reserve one slot to distinguish full.
+	return (m_end + 1) % CAPACITY == m_start;
 }
 
 bool Device::MessageQueue::IsEmpty( void ) const

@@ -33,8 +33,20 @@ public:
 	static constexpr U16 IRQ_STATECHANGE = 26;
 
 private:
-	U8   m_state[KB_COUNT];
-	bool m_delta;
+	struct KeyEvent
+	{
+		U16 key;
+		U16 pressed;
+	};
+
+private:
+	static constexpr uint32_t EVENT_CAPACITY = 256;
+
+private:
+	U8        m_state[KB_COUNT];
+	KeyEvent  m_events[EVENT_CAPACITY];
+	uint32_t  m_event_start;
+	uint32_t  m_event_count;
 
 private:
 	/// @brief Shifts the state of the keyboard.
