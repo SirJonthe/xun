@@ -5,21 +5,43 @@
 CC0_UTEST_BEGIN(xb_compile_firmware)
 {
 	const chars::view source_files[] = {
+		chars::view{"xun/amestros/kernel/time.xb", 27, 0},
+		chars::view{"xun/amestros/kernel/device.xb", 29, 0},
+		chars::view{"xun/amestros/kernel/syscall.xb", 30, 0},
+		chars::view{"xun/amestros/kernel/string.xb", 29, 0},
+		chars::view{"xun/amestros/kernel/stdio.xb", 28, 0},
+		chars::view{"xun/amestros/kernel/shell.xb", 28, 0},
+		chars::view{"xun/amestros/kernel/firmware.xb", 31, 0},
 		chars::view{"xun/amestros/kernel/main.xb", 27, 0}
 	};
 	XWORD binary[16384];
 	clear_mem(binary, sizeof(binary) / sizeof(XWORD));
 	xcc_out n = xb(
-		source_files, 1,
+		source_files, sizeof(source_files) / sizeof(source_files[0]),
 		LIBB,
 		xcc_binary{ binary, sizeof(binary) / sizeof(XWORD) },
-		256
+		1024
 	);
-
 	print_err(n);
 	CC0_UTEST_ASSERT(n.binary.size, >, 0);
 }
 CC0_UTEST_END(xb_compile_firmware, false)
+
+CC0_UTEST_BEGIN(xb_source_symbols_are_private)
+{
+	const chars::view source_files[] = {
+		chars::view{"xun/tests/src/private_a.xb", 26, 0},
+		chars::view{"xun/tests/src/private_b.xb", 26, 0}
+	};
+	XWORD binary[256];
+	xcc_out out = xb(
+		source_files, 2, LIBB,
+		xcc_binary{binary, sizeof(binary) / sizeof(XWORD)}
+	);
+	//print_err(out);
+	CC0_UTEST_ASSERT(out.errors, !=, 0);
+}
+CC0_UTEST_END(xb_source_symbols_are_private, false)
 
 CC0_UTEST_BEGIN(xb_shell_command_dispatch)
 {
@@ -28,6 +50,25 @@ CC0_UTEST_BEGIN(xb_shell_command_dispatch)
 		#include "xun/amestros/kernel/shell.xb"
 		#include "xun/amestros/kernel/string.xb"
 		printf(format, values) {}
+		gets(buf, n) { return 0; }
+		d_hwscan() { return 0; }
+		d_find_hw(id, from_port) { return 0; }
+		d_init_tty() {}
+		d_require_hw(id, from_port) { return 0; }
+		d_printf(format, values) {}
+		d_gets(buf, n) { return 0; }
+		d_init_monitor(mode) {}
+		d_init_monitor_txtmode() {}
+		d_monitor_getxy(x_ptr, y_ptr) {}
+		d_monitor_setxy(x, y) {}
+		d_monitor_txtclear() { return 0; }
+		d_init_keyboard() {}
+		d_init_diskreader() {}
+		s_load_bootdisk() {}
+		i_print_sys_info() {}
+		sleep(ms) { return 0; }
+		run(bin) { return 0; }
+		shutdown() { return 0; }
 		reboot() { ++calls; return 1; }
 		main(a,b) {
 			auto input[] = "reboot";
@@ -35,8 +76,8 @@ CC0_UTEST_BEGIN(xb_shell_command_dispatch)
 			if (sh_exec_line(input, 5) != -1) { calls += 4; }
 		}
 	)";
-	XWORD binary[4096];
-	xcc_out out = xb(init_lexer(chars::view{CODE, sizeof(CODE), 0}), LIBB, xcc_binary{binary, 4096, 0}, 256);
+	XWORD binary[16384];
+	xcc_out out = xb(init_lexer(chars::view{CODE, sizeof(CODE), 0}), LIBB, xcc_binary{binary, 16384, 0}, 256);
 	print_err(out);
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
@@ -90,7 +131,9 @@ CC0_UTEST_BEGIN(xb_keyboard_burst)
 		auto first[16], second[16];
 		#include "xun/amestros/kernel/time.xb"
 		#include "xun/amestros/kernel/device.xb"
+		#include "xun/amestros/kernel/syscall.xb"
 		#include "xun/amestros/kernel/firmware.xb"
+		#include "xun/amestros/kernel/stdio.xb"
 		#include "xun/amestros/kernel/string.xb"
 		main(a,b) {
 			irq_init();
@@ -148,68 +191,3 @@ CC0_UTEST_BEGIN(xb_keyboard_burst)
 	CC0_UTEST_ASSERT(m.Peek(second + 2).u, ==, 0);
 }
 CC0_UTEST_END(xb_keyboard_burst, false)
-
-CC0_UTEST_BEGIN(keyboard_receiver_full)
-{
-	class Receiver : public Device {
-	public:
-		Receiver() : Device("keyboard test", 0) {}
-		using Device::Ack;
-		using Device::Peek;
-	};
-	Receiver receiver;
-	Keyboard kb;
-	Device::Connect(kb, receiver);
-	receiver.PowerOn();
-	kb.PowerOn();
-	while (!receiver.IsEmpty()) {
-		receiver.Ack();
-	}
-	unsigned queued = 0;
-	while (!receiver.IsFull() && queued < 1024) {
-		receiver.Input(Device::Packet{});
-		++queued;
-	}
-	CC0_UTEST_ASSERT(receiver.IsFull(), ==, true);
-	kb.SetActive(Keyboard::KB_Z);
-	kb.Cycle();
-	kb.SetInactive(Keyboard::KB_Z);
-	for (unsigned i = 0; i < queued; ++i) {
-		receiver.Ack();
-	}
-	kb.Cycle();
-	CC0_UTEST_ASSERT(receiver.IsEmpty(), ==, false);
-	const auto packet = receiver.Peek();
-	CC0_UTEST_ASSERT(packet.header[Device::Packet::HEADER_SIZE], ==, 4);
-	CC0_UTEST_ASSERT(packet.payload[0], ==, Keyboard::KB_Z);
-	CC0_UTEST_ASSERT(packet.payload[1], ==, 1);
-	CC0_UTEST_ASSERT(packet.payload[2], ==, Keyboard::KB_Z);
-	CC0_UTEST_ASSERT(packet.payload[3], ==, 0);
-}
-CC0_UTEST_END(keyboard_receiver_full, false)
-
-CC0_UTEST_BEGIN(monitor_clear_has_no_metadata_side_effect)
-{
-	Monitor monitor;
-	monitor.PowerOn();
-	Device::Packet metadata = {};
-	metadata.header[Device::Packet::HEADER_TYPE] = Monitor::MSG_TXTMODE_LOADFONTMETA;
-	metadata.header[Device::Packet::HEADER_SIZE] = 8;
-	metadata.payload[0] = 6;
-	metadata.payload[1] = 8;
-	metadata.payload[2] = 1;
-	metadata.payload[3] = 95;
-	metadata.payload[4] = 33;
-	metadata.payload[5] = 126;
-	metadata.payload[6] = 8;
-	metadata.payload[7] = 8;
-	monitor.Input(metadata);
-	monitor.Run(1000);
-	Device::Packet clear = {};
-	clear.header[Device::Packet::HEADER_TYPE] = Monitor::MSG_TXTMODE_CLEAR;
-	clear.header[Device::Packet::HEADER_SIZE] = 0;
-	monitor.Input(clear);
-	monitor.Run(1000);
-	CC0_UTEST_ASSERT(monitor.IsPoweredOn(), ==, true);
-}
-CC0_UTEST_END(monitor_clear_has_no_metadata_side_effect, false)

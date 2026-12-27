@@ -147,7 +147,7 @@ CC0_UTEST_END(xb_vm_if_false_fn_assignment, false)
 CC0_UTEST_BEGIN(xb_vm_irq_dispatch_across_layouts)
 {
 	// Each extra function declaration shifts the handler address by three words.
-	for (const char *padding : {"", "pad();"}) {
+	for (const char *padding : {"", "pad() {}"}) {
 		const std::string code = std::string("auto calls = 0; ") + padding + R"(
 			handler() { ++calls; }
 			main(a,b) {

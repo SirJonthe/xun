@@ -140,6 +140,7 @@ struct xcc_symbol
 	U16         link;        // Indicates that the symbol is declared, but not defined and requires linkage between definition and a later declaration.
 	xcc_symbol *param;       // For functions, this points to the first parameter. For parameters, this points to the next parameter. For groups, this points to the first member. For members this points to the next member.
 	chars       file;        // The short name of the file this symbol was declared in.
+	bool        exported;    // True when the symbol was declared in a header and is visible to later translation units.
 };
 
 /// @brief The data structure containing the current state of declared and defined symbols in the compiler.
@@ -406,6 +407,7 @@ struct xcc_parser_state
 	unsigned     break_ip;      // The relative instruction address of the CNJMP instruction of last entered loop.
 	unsigned     continue_ip;   // The relative instruction address to the first instruction of the test of the last loop.
 	unsigned     loop_scope;    // The index of the scope right outside the loop.
+	bool         translation_unit; // True only while loading a top-level source file.
 };
 
 /// @brief Constructs a new parser state from a current parser state and an end token.

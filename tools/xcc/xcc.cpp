@@ -332,6 +332,7 @@ xcc_symbol *xcc_add_symbol(const token &tok, unsigned storage, xcc_parser *p, U1
 	sym.data.u      = value;
 	sym.link        = 0;
 	sym.file        = p->file;
+	sym.exported    = false;
 	switch (storage) {
 	case xcc_symbol::STORAGE_PARAM:
 	case xcc_symbol::STORAGE_LIT:
@@ -522,7 +523,8 @@ xcc_parser_state xcc_new_state(const xcc_parser_state &ps, unsigned end, unsigne
 		end,
 		break_ip,
 		continue_ip,
-		loop_scope
+		loop_scope,
+		ps.translation_unit
 	};
 	nps.p->file = xcc_short_path(chars::view{ nps.cwd.str, nps.cwd.len, 0 });
 	return nps;
@@ -538,7 +540,8 @@ xcc_parser_state xcc_new_state(xcc_parser *p, const xcc_parser_state *ps, unsign
 		end,
 		break_ip,
 		continue_ip,
-		loop_scope
+		loop_scope,
+		ps != NULL ? ps->translation_unit : false
 	};
 	nps.p->file = xcc_short_path(chars::view{ nps.cwd.str, nps.cwd.len, 0 });
 	return nps;

@@ -372,30 +372,11 @@ CC0_UTEST_END(xb_lex_and_parse_fn, false)
 CC0_UTEST_BEGIN(xb_lex_and_parse_fn_decl)
 {
 	const char CODE[] = "fn();";
-	const int EXPECT_COUNT = 12;
-	const U16 EXPECT[EXPECT_COUNT] = {
-		XIS::SVB,                   // Save the B stack state.
-		XIS::PUT, U16(0), XIS::RLA, // 'main' function pointer storage.
-		XIS::PUT, U16(0), XIS::RLA, // 'fn' function pointer storage.
-		XIS::PUT, U16(2), XIS::POP, // Pop 'main' and 'fn' pointers from stack.
-		XIS::LDB,                   // Load the B stack state.
-		XIS::HALT                   // Halt.
-	};
 	XWORD binary[128];
 	clear_mem(binary, sizeof(binary) / sizeof(XWORD));
 	xcc_out out = xb(init_lexer(chars::view{CODE, sizeof(CODE), 0}), LIBB, xcc_binary{binary, sizeof(binary) / sizeof(XWORD), 0});
 	print_err(out);
-	CC0_UTEST_ASSERT(out.errors, ==, 0);
-	if (EXPECT_COUNT != (int)out.binary.size) {
-		print_bin(binary, out.binary.size);
-	}
-	CC0_UTEST_ASSERT(EXPECT_COUNT, ==, (int)out.binary.size);
-	for (int i = 0; i < EXPECT_COUNT; ++i) {
-		if (binary[i].u != EXPECT[i]) {
-			print_bin(binary, out.binary.size);
-		}
-		CC0_UTEST_ASSERT(binary[i].u, ==, EXPECT[i]);
-	}
+	CC0_UTEST_ASSERT(out.errors, !=, 0);
 }
 CC0_UTEST_END(xb_lex_and_parse_fn_decl, false)
 

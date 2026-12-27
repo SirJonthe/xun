@@ -12,6 +12,7 @@ enum {
 const PACKET_SIZE        = 32; // The number of words in a full packet.
 const PACKET_PAYLOAD     = PACKET_HEADER_WORD_SIZE; // The index of the payload offset from the start of a packet.
 const PACKET_PAYLOAD_CAP = PACKET_SIZE - PACKET_HEADER_WORD_SIZE; // The number of words in a full payload.
+const PACKET_TYPE_PING   = 3; // The constant representing a ping request.
 
 /// @brief Returns the CPU ID (unique to the CPU architecture).
 /// @return The CPU ID.

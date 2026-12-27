@@ -25,7 +25,6 @@ const __NUM_HWPORTS = 16; // The number of ports available on this hardware.
 auto __mid_counter = 0; // Message ID counter.
 
 // Constants.
-const PACKET_TYPE_PING = 3; // The constant representing a ping request.
 const PACKET_TYPE_DATA = 5; // The constant representing data transmission.
 
 hwfull(port_index)

@@ -2980,6 +2980,15 @@ static bool try_global_statements(xcc_parser_state ps);
 
 static bool try_file(xcc_parser_state ps, const chars::view &wd, const chars::view &source_file, const chars::view &ext)
 {
+	const unsigned symbol_start = ps.p->scopes.count;
+	const bool translation_unit = ps.translation_unit;
+	ps.translation_unit = false;
+	const bool header_file =
+		(ext.len == 3 && ext.str != NULL && ext.str[1] == 'x' && ext.str[2] == 'h') ||
+		(source_file.len >= 3 && source_file.str != NULL &&
+		 source_file.str[source_file.len - 3] == '.' &&
+		 source_file.str[source_file.len - 2] == 'x' &&
+		 source_file.str[source_file.len - 1] == 'h');
 	for (unsigned i = 0; i < wd.len; ++i) {
 		ps.cwd.str[i] = wd.str[i];
 	}
@@ -2998,18 +3007,35 @@ static bool try_file(xcc_parser_state ps, const chars::view &wd, const chars::vi
 	}
 
 	xcc_text text;
-	if (
-		manage_state(
-			try_load_text        (ps, chars::view{ps.cwd.str, ps.cwd.len, 0}, text) &&
-			try_global_statements(new_state(token::STOP_EOF))
-		)
-	) {
-		// BUG: We need to restore more state inside the parser than just the lexer. We can probably use ps.restore_point for that. If we do not, then file tracking with be wrong.
-		ps.p->fn = ps.restore_point.fn;
-		ps.p->in = ps.restore_point.in;
-		return true;
+	if (!manage_state(
+		try_load_text        (ps, chars::view{ps.cwd.str, ps.cwd.len, 0}, text) &&
+		try_global_statements(new_state(token::STOP_EOF))
+	)) {
+		return false;
 	}
-	return false;
+
+	// BUG: We need to restore more state inside the parser than just the lexer.
+	// We can probably use ps.restore_point for that.
+	ps.p->fn = ps.restore_point.fn;
+	ps.p->in = ps.restore_point.in;
+
+	if (header_file) {
+		for (unsigned i = symbol_start; i < ps.p->scopes.count; ++i) {
+			ps.p->scopes.symbols[i].exported = true;
+		}
+	} else if (translation_unit) {
+		for (unsigned i = symbol_start; i < ps.p->scopes.count; ++i) {
+			xcc_symbol &sym = ps.p->scopes.symbols[i];
+			if (sym.scope_index == 0 && !sym.exported &&
+				!xcc_strcmp(sym.tok.text.str, xcc_chcount(sym.tok.text.str), "main", 4)) {
+				for (unsigned j = 0; j < sizeof(sym.tok.text.str); ++j) {
+					sym.tok.text.str[j] = 0;
+				}
+				sym.tok.hash = 0;
+			}
+		}
+	}
+	return true;
 }
 
 static bool try_include_relative_filepath(xcc_parser_state ps)
@@ -3223,6 +3249,8 @@ static bool add_main(xcc_parser *p)
 		xcc_write_word(p, XWORD{XIS::RLA});
 }
 
+static bool validate_unresolved_functions(xcc_parser_state ps);
+
 static bool emit_call_main(xcc_parser *op)
 {
 	xcc_symbol *sym = xcc_find_fn(to_chars("main",4), op);
@@ -3257,7 +3285,8 @@ static bool try_single_program(xcc_parser_state ps)
 			xcc_write_word       (ps.p, XWORD{XIS::SVB}) &&
 			add_main             (ps.p)                  &&
 			try_global_statements(new_state(ps.end))     &&
-			emit_call_main       (ps.p)
+			emit_call_main       (ps.p)                  &&
+			validate_unresolved_functions(new_state(ps.end))
 		)
 	) {
 		// NOTE: xcc_pop_scope not possible since we are at index 0 here.
@@ -3302,11 +3331,22 @@ xcc_out xb(lexer l, const chars::view &std_lib_path, xcc_binary mem, const U16 s
 static bool try_files(xcc_parser_state ps, const chars::view *source_files, U16 num_source_files)
 {
 	for (unsigned i = 0; i < num_source_files; ++i) {
-		if (
-			!manage_state(
-				try_file(new_state(ps.end), chars::view{ NULL, 0, 0 }, source_files[i], chars::view{ NULL, 0, 0 })
-			)
-		) {
+		xcc_parser_state file_ps = new_state(ps.end);
+		file_ps.translation_unit = true;
+		if (!manage_state(try_file(file_ps, chars::view{ NULL, 0, 0 }, source_files[i], chars::view{ NULL, 0, 0 }))) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool validate_unresolved_functions(xcc_parser_state ps)
+{
+	for (unsigned i = 0; i < ps.p->scopes.count; ++i) {
+		xcc_symbol &sym = ps.p->scopes.symbols[i];
+		if (sym.scope_index == 0 && sym.storage == xcc_symbol::STORAGE_FN && sym.link != 0 &&
+			!xcc_strcmp(sym.tok.text.str, xcc_chcount(sym.tok.text.str), "main", 4)) {
+			set_error(ps.p, sym.tok, xcc_error::UNDEF);
 			return false;
 		}
 	}
@@ -3320,7 +3360,8 @@ static bool try_program(xcc_parser_state ps, const chars::view *source_files, U1
 			xcc_write_word(ps.p, XWORD{XIS::SVB})                             &&
 			add_main      (ps.p)                                              &&
 			try_files     (new_state(ps.end), source_files, num_source_files) &&
-			emit_call_main(ps.p)
+			emit_call_main(ps.p)                                              &&
+			validate_unresolved_functions(new_state(ps.end))
 		)
 	) {
 		// NOTE: xcc_pop_scope not possible since we are at index 0 here.
