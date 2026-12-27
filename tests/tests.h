@@ -21,6 +21,6 @@ void print_instr(XWORD *binary, U16 binary_size);
 
 void print_err(xcc_out &out);
 
-static const chars::view LIBB = chars::view{"xun/sw/libb/", 12, 0};
+static const chars::view LIBB = chars::view{"xun/amestros/userland/libb/", 27, 0};
 
 #endif
