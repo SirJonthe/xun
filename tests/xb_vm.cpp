@@ -144,6 +144,62 @@ CC0_UTEST_BEGIN(xb_vm_if_false_fn_assignment)
 }
 CC0_UTEST_END(xb_vm_if_false_fn_assignment, false)
 
+CC0_UTEST_BEGIN(xb_vm_irq_dispatch_across_layouts)
+{
+	// Each extra function declaration shifts the handler address by three words.
+	for (const char *padding : {"", "pad();"}) {
+		const std::string code = std::string("auto calls = 0; ") + padding + R"(
+			handler() { ++calls; }
+			main(a,b) {
+				auto table[] = {handler, 0};
+				auto irq = 0;
+				if (irq < 2 && table[irq]) {
+					auto fn = table[irq];
+					fn();
+				}
+				if (irq < 2 && table[1]) { handler(); }
+			}
+		)";
+		XWORD binary[512];
+		xcc_out out = xb(init_lexer(chars::view{code.c_str(), unsigned(code.size()), 0}), LIBB, xcc_binary{binary, 512, 0});
+		print_err(out);
+		CC0_UTEST_ASSERT(out.errors, ==, 0);
+		Computer m(true);
+		m.PowerOn();
+		m.BootDisk(binary, out.binary.size);
+		m.Run(1);
+		CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 1);
+	}
+}
+CC0_UTEST_END(xb_vm_irq_dispatch_across_layouts, false)
+
+CC0_UTEST_BEGIN(xb_vm_logical_nonzero_operands)
+{
+	const char CODE[] = R"(
+		auto calls = 0;
+		const both = 2 && 4;
+		const either = 0 || 4;
+		side_effect() { ++calls; return 4; }
+		main(a,b) {
+			auto x = 2;
+			if (x || side_effect()) { calls += 2; }
+			if (0 && side_effect()) { calls += 4; }
+			if ((x && 4) == 1 && (0 || x) == 1 && (x || 0) == 1) { calls += 8; }
+			if (both == 1 && either == 1 && (x & 4) == 0 && (x | 4) == 6) { calls += 16; }
+		}
+	)";
+	XWORD binary[512];
+	xcc_out out = xb(init_lexer(chars::view{CODE, sizeof(CODE), 0}), LIBB, xcc_binary{binary, 512, 0});
+	print_err(out);
+	CC0_UTEST_ASSERT(out.errors, ==, 0);
+	Computer m(true);
+	m.PowerOn();
+	m.BootDisk(binary, out.binary.size);
+	m.Run(1);
+	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 26);
+}
+CC0_UTEST_END(xb_vm_logical_nonzero_operands, false)
+
 CC0_UTEST_BEGIN(xb_vm_if_and11_assignment)
 {
 	const char CODE[] = "auto x = 0x00fe; main(a,b) { if (1&&1) { x = 0xfe00; } }";

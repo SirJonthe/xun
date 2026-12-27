@@ -279,10 +279,11 @@ void Device::Run(uint32_t ms)
 	if (IsPoweredOn()) {
 		m_exec_ns += uint64_t(ms) * 1000000ULL;
 		while (!m_wait_for_input && IsPoweredOn() && m_cycles_per_second > 0 && m_exec_ns >= m_ns_per_cycle) {
+			// A power cycle during DoCycle resets the budget to zero.
+			m_exec_ns -= m_ns_per_cycle;
 			Poll(); // TODO: This needs a poll rate (integer that counts down to zero at every loop, calls Poll() when zero or less, then adds poll rate time to integer).
 			DoCycle();
 			m_clock_ns += m_ns_per_cycle;
-			m_exec_ns -= m_ns_per_cycle;
 		}
 		if (m_cycles_per_second > 0) {
 			if (IsPoweredOn() && m_exec_ns >= m_ns_per_cycle) {

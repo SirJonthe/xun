@@ -127,7 +127,11 @@ void Computer::DoPowerOn( void )
 	for (uint32_t i = 0; i < 16; ++i) {
 		m_ports[i].PowerOn();
 	}
-	A.u = B.u = C.u = SP.u = IP.u = I.u = ERR.u = 0;
+	A.u = B.u = C.u = SP.u = IP.u = I.u = P.u = ERR.u = 0;
+	if (!m_boot_image.empty()) {
+		LoadBootImage();
+		return;
+	}
 	for (unsigned i = 0; i < MEM_SIZE_MAX; ++i) {
 		AT(XWORD{U16(i)}).u = U16(rand());
 	}
@@ -543,9 +547,19 @@ Computer::Computer(bool debug) : Device(XUN_NAME, XHWID_XUN), m_ports{ IOPort(th
 // but can be any program.
 void Computer::BootDisk(const XWORD *bin, U16 bin_count)
 {
+	m_boot_image.clear();
+	if (bin_count > 0) {
+		m_boot_image.assign(bin, bin + bin_count);
+	}
+	LoadBootImage();
+}
+
+void Computer::LoadBootImage( void )
+{
 	IP.u = A.u = B.u = C.u = SP.u = I.u = 0;
-	for (U16 i = 0; i < bin_count; ++SP.u, ++i) {
-		AT(SP) = bin[i];
+	for (const XWORD word : m_boot_image) {
+		AT(SP) = word;
+		++SP.u;
 	}
 	if (m_debug) {
 		for (unsigned i = SP.u; i < MEM_SIZE_MAX; ++i) {

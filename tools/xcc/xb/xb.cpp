@@ -639,10 +639,10 @@ static bool eval_operation(xcc_parser *p, unsigned user_type, type_t &l, type_t 
 	case xbtoken::OPERATOR_ARITHMETIC_MUL:       l *= r;                                                                                 return true;
 	case xbtoken::OPERATOR_ARITHMETIC_DIV:       if (r != 0) { l /= r; } else { l = 0xffff; set_error(p, p->in.last, xcc_error::ZERO); } return true;
 	case xbtoken::OPERATOR_ARITHMETIC_MOD:       if (r != 0) { l %= r; } else { l = 0xffff; set_error(p, p->in.last, xcc_error::ZERO); } return true;
-	case xbtoken::OPERATOR_BITWISE_AND:
-	case xbtoken::OPERATOR_LOGICAL_AND:          l &= r;                                                                                 return true;
-	case xbtoken::OPERATOR_BITWISE_OR:
-	case xbtoken::OPERATOR_LOGICAL_OR:           l |= r;                                                                                 return true;
+	case xbtoken::OPERATOR_BITWISE_AND:          l &= r;                                                                                 return true;
+	case xbtoken::OPERATOR_LOGICAL_AND:          l = l && r;                                                                             return true;
+	case xbtoken::OPERATOR_BITWISE_OR:           l |= r;                                                                                 return true;
+	case xbtoken::OPERATOR_LOGICAL_OR:           l = l || r;                                                                             return true;
 	case xbtoken::OPERATOR_BITWISE_XOR:          l ^= r;                                                                                 return true;
 	case xbtoken::OPERATOR_BITWISE_NOT:          l = ~r;                                                                                 return true;
 	case xbtoken::OPERATOR_BITWISE_LSHIFT:       l <<= r;                                                                                return true;
@@ -1277,8 +1277,6 @@ static bool emit_operation(xcc_parser *p, unsigned operation_type, unsigned oper
 		case xbtoken::OPERATOR_ARITHMETIC_MUL:       return xcc_write_word(p, XWORD{XIS::IMUL});
 		case xbtoken::OPERATOR_ARITHMETIC_DIV:       return xcc_write_word(p, XWORD{XIS::IDIV});
 		case xbtoken::OPERATOR_ARITHMETIC_MOD:       return xcc_write_word(p, XWORD{XIS::IMOD});
-		case xbtoken::OPERATOR_LOGICAL_AND:          return xcc_write_word(p, XWORD{XIS::AND});
-		case xbtoken::OPERATOR_LOGICAL_OR:           return xcc_write_word(p, XWORD{XIS::OR});
 		case xbtoken::OPERATOR_LOGICAL_LESS:         return xcc_write_word(p, XWORD{XIS::ILT});
 		case xbtoken::OPERATOR_LOGICAL_LESSEQUAL:    return xcc_write_word(p, XWORD{XIS::ILE});
 		case xbtoken::OPERATOR_LOGICAL_GREATER:      return xcc_write_word(p, XWORD{XIS::IGT});
@@ -1295,10 +1293,8 @@ static bool emit_operation(xcc_parser *p, unsigned operation_type, unsigned oper
 		case xbtoken::OPERATOR_ARITHMETIC_MUL:       return xcc_write_word(p, XWORD{XIS::MUL});
 		case xbtoken::OPERATOR_ARITHMETIC_DIV:       return xcc_write_word(p, XWORD{XIS::DIV});
 		case xbtoken::OPERATOR_ARITHMETIC_MOD:       return xcc_write_word(p, XWORD{XIS::MOD});
-		case xbtoken::OPERATOR_BITWISE_AND:
-		case xbtoken::OPERATOR_LOGICAL_AND:          return xcc_write_word(p, XWORD{XIS::AND});
-		case xbtoken::OPERATOR_BITWISE_OR:
-		case xbtoken::OPERATOR_LOGICAL_OR:           return xcc_write_word(p, XWORD{XIS::OR});
+		case xbtoken::OPERATOR_BITWISE_AND:          return xcc_write_word(p, XWORD{XIS::AND});
+		case xbtoken::OPERATOR_BITWISE_OR:           return xcc_write_word(p, XWORD{XIS::OR});
 		case xbtoken::OPERATOR_BITWISE_XOR:          return xcc_write_word(p, XWORD{XIS::XOR});
 		case xbtoken::OPERATOR_BITWISE_NOT:          return xcc_write_word(p, XWORD{XIS::NOT});
 		case xbtoken::OPERATOR_BITWISE_LSHIFT:       return xcc_write_word(p, XWORD{XIS::LSH});
@@ -1771,30 +1767,24 @@ static bool try_or(xcc_parser_state ps, unsigned type)
 	return false;
 }
 
-static bool try_logical_and(xcc_parser_state ps, unsigned type);
-
-static bool try_opt_logical_and(xcc_parser_state ps, unsigned type)
+static bool try_logical_rhs(xcc_parser_state ps, unsigned type, U16 jump, bool (*parse_rhs)(xcc_parser_state, unsigned))
 {
-	token t;
-	while (match(ps.p, xbtoken::OPERATOR_LOGICAL_AND, &t)) {
-		U16 jmp_addr;
-		if (
-			!manage_state(
-				xcc_write_word (ps.p, XWORD{XIS::DUP})          &&
-				xcc_write_word (ps.p, XWORD{XIS::PUT})          &&
-				(jmp_addr = ps.p->out.size)                     &&
-				xcc_write_word (ps.p, XWORD{0})                 && // NOTE: Temp value
-				xcc_write_word (ps.p, XWORD{XIS::RLA})          &&
-				xcc_write_word (ps.p, XWORD{XIS::CNJMP})        &&
-				try_logical_and(new_state(ps.end), type)        &&
-				emit_operation (ps.p, t.user_type, type)        &&
-				(ps.p->out.buffer[jmp_addr].u = ps.p->out.size)
-			)
-		) {
-			return false;
-		}
-	}
-	return true;
+	// Keep the left operand on a short circuit, otherwise replace it with the
+	// right operand. Both paths normalize the selected word to 0 or 1.
+	U16 jmp_addr;
+	return manage_state(
+		xcc_write_word(ps.p, XWORD{XIS::DUP})           &&
+		xcc_write_word(ps.p, XWORD{XIS::PUT})           &&
+		(jmp_addr = ps.p->out.size)                     &&
+		xcc_write_word(ps.p, XWORD{0})                  &&
+		xcc_write_word(ps.p, XWORD{XIS::RLA})           &&
+		xcc_write_word(ps.p, XWORD{jump})               &&
+		xcc_write_word(ps.p, XWORD{XIS::TOSS})          &&
+		parse_rhs(new_state(ps.end), type)              &&
+		(ps.p->out.buffer[jmp_addr].u = ps.p->out.size) &&
+		xcc_write_word(ps.p, XWORD{XIS::NOT})           &&
+		xcc_write_word(ps.p, XWORD{XIS::NOT})
+	);
 }
 
 static bool try_logical_and(xcc_parser_state ps, unsigned type)
@@ -1810,25 +1800,10 @@ static bool try_logical_and(xcc_parser_state ps, unsigned type)
 	return false;
 }
 
-static bool try_logical_or(xcc_parser_state ps, unsigned type);
-
-static bool try_opt_logical_or(xcc_parser_state ps, unsigned type)
+static bool try_opt_logical_and(xcc_parser_state ps, unsigned type)
 {
-	token t;
-	while (match(ps.p, xbtoken::OPERATOR_LOGICAL_OR, &t)) {
-		U16 jmp_addr;
-		if (
-			!manage_state(
-				xcc_write_word(ps.p, XWORD{XIS::DUP})           &&
-				xcc_write_word(ps.p, XWORD{XIS::PUT})           &&
-				(jmp_addr = ps.p->out.size)                     &&
-				xcc_write_word(ps.p, XWORD{0})                  && // NOTE: Temp value
-				xcc_write_word(ps.p, XWORD{XIS::CJMP})          &&
-				try_logical_or(new_state(ps.end), type)         &&
-				emit_operation(ps.p, t.user_type, type)         &&
-				(ps.p->out.buffer[jmp_addr].u = ps.p->out.size)
-			)
-		) {
+	while (match(ps.p, xbtoken::OPERATOR_LOGICAL_AND)) {
+		if (!try_logical_rhs(new_state(ps.end), type, XIS::CNJMP, try_logical_and)) {
 			return false;
 		}
 	}
@@ -1846,6 +1821,16 @@ static bool try_logical_or(xcc_parser_state ps, unsigned type)
 		return true;
 	}
 	return false;
+}
+
+static bool try_opt_logical_or(xcc_parser_state ps, unsigned type)
+{
+	while (match(ps.p, xbtoken::OPERATOR_LOGICAL_OR)) {
+		if (!try_logical_rhs(new_state(ps.end), type, XIS::CJMP, try_logical_or)) {
+			return false;
+		}
+	}
+	return true;
 }
 
 static bool try_expr(xcc_parser_state ps, unsigned type)

@@ -8,22 +8,23 @@ void PowerControlUnit::DoPowerOn( void )
 
 bool PowerControlUnit::HandlePacket(const Device::Packet &msg)
 {
+	Device *target = m_target ? m_target : GetConnectedDevice();
 	switch (msg.header[Device::Packet::HEADER_TYPE]) {
 	case TYPE_OFF:
-		if (GetConnectedDevice() != NULL) {
-			GetConnectedDevice()->PowerOff();
+		if (target != NULL) {
+			target->PowerOff();
 		}
 		return true;
 	case TYPE_CYCLE:
-		if (GetConnectedDevice() != NULL) {
-			GetConnectedDevice()->PowerCycle();
+		if (target != NULL) {
+			target->PowerCycle();
 		}
 		return true;
 	}
 	return Device::HandlePacket(msg);
 }
 
-PowerControlUnit::PowerControlUnit( void ) : Device("XERXES(tm) Power Control Unit", XHWID_PWR)
+PowerControlUnit::PowerControlUnit(Device *target) : Device("XERXES(tm) Power Control Unit", XHWID_PWR), m_target(target)
 {
 	SetCyclesPerSecond(0);
 }

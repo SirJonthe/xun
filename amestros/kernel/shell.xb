@@ -118,8 +118,13 @@ sh_start( void )
 		auto in[256];
 		auto in_n = gets(in, sizeof(in));
 
-		if (sh_exec_line(in, in_n) != EXIT_SUCCESS) {
+		auto status = sh_exec_line(in, in_n);
+		if (status == -1) {
 			static fmt[] = "\ncommand not found: %s";
+			auto prm[] = { in };
+			printf(fmt, prm);
+		} else if (status != EXIT_SUCCESS) {
+			static fmt[] = "\ncommand failed: %s";
 			auto prm[] = { in };
 			printf(fmt, prm);
 		}
@@ -133,44 +138,27 @@ sh_end( void )
 
 __sh_end( void )
 {
-	static fmt[] = "exit\n";
-	printf(fmt, NULL);
 	return sh_end();
 }
 
 __sh_shutdown( void )
 {
-	static fmt[] = "shutdown\n";
-	printf(fmt, NULL);
-	return shutdown();
+	return shutdown() == FALSE;
 }
 
 __sh_reboot( void )
 {
-	static fmt[] = "reboot\n";
-	printf(fmt, NULL);
-	return reboot();
-}
-
-__sh_shutdown( void )
-{
-	static fmt[] = "shutdown\n";
-	printf(fmt, NULL);
-	return shutdown();
+	return reboot() == FALSE;
 }
 
 __sh_pwd( void )
 {
-	static fmt[] = "pwd\n";
-	printf(fmt, NULL);
 	return sh_pwd();
 }
 
 __sh_clear( void )
 {
-	static fmt[] = "clear\n";
-	printf(fmt, NULL);
-	return d_monitor_txtclear();
+	return d_monitor_txtclear() == FALSE;
 }
 
 sh_exec_line(line, line_n)
@@ -194,19 +182,14 @@ sh_exec_line(line, line_n)
 
 	auto i = 0;
 	while (i < NUM_CMD) {
-		{
-			auto fmt[] = "%s = %s...";
-			auto prm[] = { line, cmd[i] };
-			printf(fmt, prm);
-		}
 		if (strlen(cmd[i]) == line_n && strcmp(line, cmd[i], line_n)) {
 			//{
 			//	auto fmt[] = "\n%s";
 			//	auto prm[] = {cmd[i]};
 			//	printf(fmt, prm);
 			//}
-			auto fn = fn[i];
-			return fn();
+			auto handler = fn[i];
+			return handler();
 		}
 		//{
 		//	auto fmt[] = "false\n";

@@ -1,6 +1,8 @@
 #ifndef XUN_H
 #define XUN_H
 
+#include <vector>
+
 #include "xarch.h"
 #include "xis.h"
 #include "xdev.h"
@@ -110,12 +112,15 @@ private:
 	static XWORD              ROM[ROM_SIZE];      // BIOS lives here. At boot, the BIOS is flashed over to RAM.
 	XWORD                     RAM[MEM_SIZE_MAX];  // The internal working memory of the computer. Non-persistent.
 	DiskReader                m_internal_reader;  // Built-in, small persistent memory bank.
-	PowerControlUnit          m_PCU;              // Can physically turn power off.
+	PowerControlUnit          m_PCU{this};        // Controls the computer, not just its I/O port.
 	Teleprinter               m_tty;              // A teleprinter that can output text to the host terminal.
 	DiskReader                m_external_reader;  // An external disk reader that the user can put a disk into.
 	Disk                      m_storage;          // The on-board persistent storage (automatically inserted in the internal reader on boot).
 	IOPort                    m_ports[NUM_PORTS]; // The I/O ports of the computer.
 	bool                      m_debug;            // Indicates if the machine is in debug mode. We do some additional safe-guarding like emitting HALTs in all unused memory slots.
+	std::vector<XWORD>        m_boot_image;
+
+	void LoadBootImage( void );
 
 protected:
 	/// @brief Turns the power off.
@@ -143,7 +148,7 @@ public:
 	/// @return Self.
 	Computer &operator=(const Computer&) = default;
 
-	/// @brief Flashes the memory with a specified binary, enabling that program to run on the machine. The function also resets the registers so previous execution will be wiped out.
+	/// @brief Loads a binary and retains a copy to reload on subsequent power cycles.
 	/// @param bin The binary.
 	/// @param bin_count The number of words in the binary.
 	/// @note If debug mode is true, writes HALT instruction to all memory locations not occupied by the given program.

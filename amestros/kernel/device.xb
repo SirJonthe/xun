@@ -215,10 +215,6 @@ irq_get(irq)
 
 hwpoll(port_index, header_ptr, data_ptr)
 {
-	{
-		// ERROR: When commenting out this variable the IRQ functions are not called...
-		auto c;
-	}
 	auto pending = hwpeek(port_index, header_ptr, data_ptr);
 	if (pending) {
 		asm ack.

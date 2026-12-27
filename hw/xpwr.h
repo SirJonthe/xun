@@ -7,6 +7,8 @@
 /// @note A PCU comes connected to a XUN machine by default.
 class PowerControlUnit : public Device
 {
+	Device *m_target;
+
 public:
 	enum {
 		TYPE_OFF = Device::Packet::TYPE_COUNT, // Powers the computer off.
@@ -24,7 +26,8 @@ protected:
 
 public:
 	/// @brief Initializes the PowerControlUnit.
-	PowerControlUnit( void );
+	/// @param target Device to power when connected through an intermediate I/O port.
+	explicit PowerControlUnit(Device *target = nullptr);
 };
 
 #endif
