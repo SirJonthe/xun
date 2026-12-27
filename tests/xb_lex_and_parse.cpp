@@ -375,7 +375,7 @@ CC0_UTEST_BEGIN(xb_lex_and_parse_fn_decl)
 	XWORD binary[128];
 	clear_mem(binary, sizeof(binary) / sizeof(XWORD));
 	xcc_out out = xb(init_lexer(chars::view{CODE, sizeof(CODE), 0}), LIBB, xcc_binary{binary, sizeof(binary) / sizeof(XWORD), 0});
-	print_err(out);
+	//print_err(out);
 	CC0_UTEST_ASSERT(out.errors, !=, 0);
 }
 CC0_UTEST_END(xb_lex_and_parse_fn_decl, false)
