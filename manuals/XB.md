@@ -86,6 +86,15 @@ const D[3] = { A, B, C }; // Error: 'D' can not be indexed at run-time using var
 auto d[3] = { A, B, C }; // OK: 'd' is defined using constants.
 ```
 
+### Nested automatic arrays
+An `auto` array initializer can mix expressions, strings and nested arrays. Each nested literal contributes one pointer to its parent. The backing storage lives as long as the outer array, and `sizeof` counts only the outer elements.
+```
+auto rows[] = {{1, 2, 3}, {4, 5, 6}};
+auto mixed[3] = {1, "hello", {2, 3}};
+// sizeof(rows) == 2, rows[1][0] == 4, mixed[2][1] == 3
+```
+An empty string contains a zero terminator. An empty array (`{}`) is invalid.
+
 ## Static memory
 Variables, arrays, and strings can be declared using the `static` keyword instead of the `auto` keyword. Static memory is stored inside the program binary rather than on the stack. This has the effect that static memory only has a single instance that persists throughout the run of the entirety of the application.
 ```
@@ -174,7 +183,12 @@ fn2(void); // OK: Function takes no parameters, and can not be mistaken for a fu
 ```
 
 ### Calls
-Arrays can not be passed as parameters. Instead, pointers to arrays are passed to be dereferenced inside the function. This makes for a functionally similar way of accessing arrays as would passing arrays directly with the exception that the original data is accessable from within the function taking the array pointer as an argument, meaning the original array may be modified from within a function.
+An array argument passes a pointer to its first element. The function can modify the elements through this pointer. Strings and arrays can also be written directly as arguments:
+```
+printf("\n[%s@%s %s] $ ", {usr, host, wd});
+do_something({"Hello, world!", {1, 2, 3}});
+```
+Arguments and array elements are evaluated left to right, including nested calls. Each inline literal and its nested literals use writable stack storage reclaimed when the receiving call returns. Do not retain pointers to this storage after the call. Passing a named array does not change its lifetime.
 
 Any symbol may be used as a basis for a function call; Literals, constants, and variables may be used together with the function notation to call a function pointed to by the same.
 ```

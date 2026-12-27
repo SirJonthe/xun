@@ -363,7 +363,7 @@ static bool try_alias(xcc_parser_state ps, token &t, bool &reverse_search)
 /// @brief Matches a token against an existing variable symbol and emits instructions to put its address on the stack.
 /// @param ps The parser state.
 /// @return True if successful.
-static bool try_put_var_addr(xcc_parser_state ps)
+static bool try_put_var_addr(xcc_parser_state ps, bool allow_array = true)
 {
 	token t;
 	xcc_symbol *sym;
@@ -372,6 +372,7 @@ static bool try_put_var_addr(xcc_parser_state ps)
 		manage_state(
 			try_alias(new_state(ps.end), t, rs)            &&
 			(sym = xcc_find_var(t.text, ps.p, rs)) != NULL &&
+			(allow_array || !sym->is_array || (set_error(ps.p, sym->tok, xcc_error::VERIFY), false)) &&
 			xcc_write_rel(ps.p, sym)
 		)
 	) {
@@ -469,6 +470,7 @@ static bool try_post_incdec_var(xcc_parser_state ps)
 				match(ps.p, xbtoken::OPERATOR_ARITHMETIC_INC, &op) ||
 				match(ps.p, xbtoken::OPERATOR_ARITHMETIC_DEC, &op)
 			)                                                      &&
+			(!sym->is_array || (set_error(ps.p, sym->tok, xcc_error::VERIFY), false)) &&
 			xcc_write_rel (ps.p, sym)                              &&
 			xcc_write_word(ps.p, XWORD{XIS::AT})                   &&
 			xcc_write_word(ps.p, XWORD{XIS::DUP})                  &&
@@ -501,6 +503,10 @@ static bool try_pre_incdec_var(xcc_parser_state ps)
 			)                                                      &&
 			try_alias(new_state(ps.end), t, rs)                    &&
 			(sym = xcc_find_var(t.text, ps.p, rs)) != NULL         &&
+			(
+				!sym->is_array ||
+				(set_error(ps.p, sym->tok, xcc_error::VERIFY), false)
+			)                                                      &&
 			xcc_write_rel (ps.p, sym)                              &&
 			xcc_write_word(ps.p, XWORD{XIS::AT})                   &&
 			xcc_write_word(ps.p, XWORD{XIS::PUT})                  &&
@@ -522,110 +528,83 @@ static bool try_pre_incdec_var(xcc_parser_state ps)
 
 static bool try_expr(xcc_parser_state ps, unsigned type = xcc_symbol::TYPE_UNSIGNED);
 
-static bool try_put_fn_param(xcc_parser_state ps, U16 *param_count)
+static bool try_value_list(xcc_parser_state ps, unsigned depth, U16 &count, unsigned &storage, unsigned nesting = 0);
+static bool reserve_literals(xcc_parser_state ps, unsigned &size_index);
+
+// PUTS includes the address word it just pushed.
+static bool emit_stack_address(xcc_parser *p, unsigned distance)
 {
-	if (
-		manage_state(
-			try_expr(new_state(ps.end))
-		)
-	) {
-		if (param_count != NULL) {
-			++(*param_count);
-		}
-		return true;
+	if (distance >= 0xffff) {
+		set_error(p, p->in.last, xcc_error::MEMORY);
+		return false;
 	}
-	return false;
+	return xcc_write_word(p, XWORD{XIS::PUTS}) &&
+		xcc_write_word(p, XWORD{XIS::PUT}) &&
+		xcc_write_word(p, XWORD{U16(distance + 1)}) &&
+		xcc_write_word(p, XWORD{XIS::SUB});
 }
 
-static bool try_put_fn_params(xcc_parser_state ps, U16 *param_count)
+static bool emit_call_frame(xcc_parser_state &ps, const xcc_symbol *sym, U16 result)
 {
-	if (
-		manage_state(
-			try_put_fn_param(new_state(ps.end), param_count) &&
-			(
-				peek(ps.p).user_type == ps.end               ||
-				(
-					match(ps.p, xbtoken::OPERATOR_COMMA)     &&
-					try_put_fn_params(new_state(ps.end), param_count)
-				)
-			)
-		)
-	) {
+	unsigned size_index = 0, storage = 0;
+	U16 count = 0;
+	if (!reserve_literals(ps, size_index) ||
+		!xcc_write_word(ps.p, XWORD{XIS::PUT}) ||
+		!xcc_write_word(ps.p, XWORD{0})) {
+		return false;
+	}
+	const unsigned return_ip = ps.p->out.size;
+	if (!xcc_write_word(ps.p, XWORD{XIS::PUTI}) ||
+		!xcc_write_word(ps.p, XWORD{XIS::PUT}) ||
+		!xcc_write_word(ps.p, XWORD{0}) ||
+		!xcc_write_word(ps.p, XWORD{XIS::ADD}) ||
+		!try_value_list(new_state(ps.end), 2, count, storage) ||
+		!match(ps.p, ps.end)) {
+		return false;
+	}
+	if (sym && sym->storage == xcc_symbol::STORAGE_FN && sym->param_count != count) {
+		set_error(ps.p, sym->tok, xcc_error::VERIFY);
+		return false;
+	}
+	if (!(sym ? xcc_write_rel(ps.p, sym) : xcc_write_word(ps.p, XWORD{result})) ||
+		!xcc_write_word(ps.p, XWORD{XIS::AT}) ||
+		!xcc_write_word(ps.p, XWORD{XIS::JMP})) {
+		return false;
+	}
+	ps.p->out.buffer[return_ip + 2].u = ps.p->out.size - return_ip;
+	if (!storage) {
 		return true;
 	}
-	return false;
+	// Move the result into the first temporary word, then drop the rest.
+	ps.p->out.buffer[size_index].u = storage;
+	return emit_stack_address(ps.p, storage) &&
+		xcc_write_word(ps.p, XWORD{XIS::MOVU}) &&
+		xcc_write_word(ps.p, XWORD{XIS::PUT}) &&
+		xcc_write_word(ps.p, XWORD{U16(storage - 1)}) &&
+		xcc_write_word(ps.p, XWORD{XIS::POP});
 }
 
-static bool try_put_opt_fn_params(xcc_parser_state ps, const xcc_symbol *sym)
+static bool try_call_frame(xcc_parser_state ps, const xcc_symbol *sym, U16 result)
 {
-	U16 param_count = 0;
-	if (
-		manage_state(
-			peek(ps.p).user_type == ps.end ||
-			try_put_fn_params(new_state(ps.end), &param_count)
-		)
-	) {
-		if (sym != NULL && sym->storage == xcc_symbol::STORAGE_FN && sym->param_count != param_count) {
-			set_error(ps.p, sym->tok, xcc_error::VERIFY);
-			return false;
-		}
-		return true;
-	}
-	return false;
-}
-
-static bool try_call_fn_inline_arr(xcc_parser_state ps)
-{
-	// TODO
-	// pre-parse the function
-	// If there is an array or string as argument, then we parse recursively
-	// foo("asd", {1,2,3})
-	// becomes
-	// { auto _p0[] = "asd", _p1[] = {1,2,3}; foo(_p0, _p1); }
-	return false;
+	return manage_state(emit_call_frame(ps, sym, result));
 }
 
 static bool try_call_fn(xcc_parser_state ps)
 {
-	if (!try_call_fn_inline_arr(new_state(ps.end))) {
-		xcc_symbol *sym;
-		U16 off_index = 0;
-		token t;
-		U16 result = 0;
-		bool rs;
-		if (
-			manage_state(
-				try_alias(new_state(ps.end), t, rs)                                            && // TODO Replace this with any value (can be alias, literal, indirection etc.)
-				(
-					(sym = xcc_find_symbol(t.text, ps.p, rs)) != NULL                          || // NOTE: find_symbol instead of find_fn. That way we can call anything as if it is a function!
-					try_read_lit(new_state(ps.end), result)
-				)                                                                              &&
-				match                (ps.p, xbtoken::OPERATOR_ENCLOSE_PARENTHESIS_L)           &&
-				xcc_write_word       (ps.p, XWORD{XIS::PUT})                                   &&
-				xcc_write_word       (ps.p, XWORD{0})                                          && // NOTE: Put return value memory on stack.
-				xcc_write_word       (ps.p, XWORD{XIS::PUTI})                                  && // NOTE: Put return address on stack.
-				xcc_write_word       (ps.p, XWORD{XIS::PUT})                                   &&
-				(off_index = ps.p->out.size)                                                   &&
-				xcc_write_word       (ps.p, XWORD{0})                                          && // NOTE: Unable to determine return address offset here, so just emit 0.
-				xcc_write_word       (ps.p, XWORD{XIS::ADD})                                   && // NOTE: Adjust return address to move ahead of call site.
-				try_put_opt_fn_params(new_state(xbtoken::OPERATOR_ENCLOSE_PARENTHESIS_R), sym) &&
-				match                (ps.p, xbtoken::OPERATOR_ENCLOSE_PARENTHESIS_R)           &&
-				(ps.p->out.buffer[off_index].u = (ps.p->out.size - off_index) + 7)             && // NOTE: Return address offset can be determined. Adjust the previously emitted 0.
-				(
-					sym != NULL                                                                ?
-						xcc_write_rel(ps.p, sym)                                               :
-						xcc_write_word(ps.p, XWORD{result})
-				)                                                                              &&
-				xcc_write_word       (ps.p, XWORD{XIS::AT})                                    &&
-				xcc_write_word       (ps.p, XWORD{XIS::JMP})
-			)
-		) {
-			// TODO Surely we can determine instruction pointer offset without constant 7...
-			return true;
-		}
-		if (t.user_type == token::ALIAS && sym == NULL) {
-			set_error(ps.p, t, xcc_error::UNDEF);
-		}
+	xcc_symbol *sym = NULL;
+	token t = {};
+	U16 result = 0;
+	bool rs;
+	if (manage_state(
+		try_alias(new_state(ps.end), t, rs) &&
+		((sym = xcc_find_symbol(t.text, ps.p, rs)) != NULL || try_read_lit(new_state(ps.end), result)) &&
+		match(ps.p, xbtoken::OPERATOR_ENCLOSE_PARENTHESIS_L) &&
+		try_call_frame(new_state(xbtoken::OPERATOR_ENCLOSE_PARENTHESIS_R), sym, result)
+	)) {
+		return true;
+	}
+	if (t.user_type == token::ALIAS && sym == NULL) {
+		set_error(ps.p, t, xcc_error::UNDEF);
 	}
 	return false;
 }
@@ -675,12 +654,8 @@ static bool try_escape_char(xcc_parser_state ps, token &t)
 		case 'f': t.hash = '\f'; return true;
 		case '0': t.hash = '\0'; return true;
 		}
-		if (t.hash == ps.end) {
-			switch (t.hash) {
-			case '\'': return true;
-			case '"':  return true;
-			}
-		}
+		return (t.hash == '\'' && ps.end == xbtoken::OPERATOR_ENCLOSE_SINGLEQUOTE) ||
+			(t.hash == '"' && ps.end == xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE);
 	}
 	return false;
 }
@@ -812,7 +787,7 @@ static bool try_read_lit(xcc_parser_state ps, type_t &result)
 	) {
 		const xcc_symbol *sym = xcc_find_symbol(t.text, ps.p, rs);
 		if (sym != NULL) {
-			result = sym->size > 1 ? sym->size - 1 : sym->size;
+			result = sym->is_array ? sym->size - 1 : 1;
 			return true;
 		}
 	}
@@ -1846,131 +1821,237 @@ static bool try_expr(xcc_parser_state ps, unsigned type)
 	return false;
 }
 
-static bool try_expr_list(xcc_parser_state ps, U16 *count)
+// Read quoted contents as characters, not tokens (e.g. "//" is not a comment).
+// During lookahead we only need to advance past the closing quote.
+static bool read_quoted_chars(xcc_parser_state &ps, U16 *count)
 {
-	
-	if (
-		manage_state(
-			(
-				try_expr(new_state(ps.end)) &&
-				++(*count)                  &&
-				(
-					match(ps.p, xbtoken::OPERATOR_COMMA) ?
-						try_expr_list(new_state(ps.end), count) :
-						true
-				)
-			) ||
-			peek(ps.p).user_type == ps.end
-		)
-	) {
-		return true;
+	const unsigned quote = ps.end == xbtoken::OPERATOR_ENCLOSE_SINGLEQUOTE ? '\'' : '"';
+	while (peek1(ps.p).hash != quote) {
+		token t;
+		if (!try_ext_encoded_char(new_state(ps.end), t)) {
+			return false;
+		}
+		if (count) {
+			if (!xcc_write_word(ps.p, XWORD{XIS::PUT}) || !xcc_write_word(ps.p, XWORD{U16(t.hash)})) {
+				return false;
+			}
+			++*count;
+		}
 	}
-	return false;
+	return match1(ps.p, token::CHAR);
+}
+
+static bool try_quoted_chars(xcc_parser_state ps, U16 *count)
+{
+	U16 length = 0;
+	if (!manage_state(read_quoted_chars(ps, count ? &length : NULL))) {
+		return false;
+	}
+	if (count) { *count = length; }
+	return true;
+}
+
+// Only direct literal arguments need storage here. Nested calls reserve their
+// own space. Look ahead without emitting expressions or moving the real lexer.
+static bool reserve_literals(xcc_parser_state ps, unsigned &size_index)
+{
+	xcc_parser scan = *ps.p;
+	unsigned parens = 0;
+	for (;;) {
+		token t = xblex(&scan.in);
+		if (t.type == token::STOP || (!parens && t.user_type == ps.end)) {
+			return true;
+		}
+		if (!parens && (t.user_type == xbtoken::OPERATOR_ENCLOSE_BRACE_L ||
+			t.user_type == xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE)) {
+			if (!xcc_write_word(ps.p, XWORD{XIS::PUT}) ||
+				!xcc_write_word(ps.p, XWORD{0}) ||
+				!xcc_write_word(ps.p, XWORD{XIS::PUSH})) {
+				return false;
+			}
+			size_index = ps.p->out.size - 2;
+			return true;
+		}
+		if (t.user_type == xbtoken::OPERATOR_ENCLOSE_PARENTHESIS_L) {
+			++parens;
+		} else if (t.user_type == xbtoken::OPERATOR_ENCLOSE_PARENTHESIS_R) {
+			if (!parens) { return false; }
+			--parens;
+		} else if (t.user_type == xbtoken::OPERATOR_ENCLOSE_SINGLEQUOTE ||
+			t.user_type == xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE) {
+			if (!try_quoted_chars(xcc_new_state(&scan, &ps, t.user_type, 0, 0, 0), NULL)) {
+				return false;
+			}
+		}
+	}
 }
 
 static bool try_new_var_list(xcc_parser_state ps);
 
-static bool try_str_lit(xcc_parser_state ps, U16 *count)
+static bool try_str_lit(xcc_parser_state ps, U16 &count)
 {
-	token t;
-	while (((t = peek(ps.p)).user_type != ps.end || is_white(peek1(ps.p).hash)) && t.user_type != token::STOP_EOF) {
-		if (!try_ext_encoded_char(new_state(ps.end), t)) {
-			return false;
-		}
-		if (!xcc_write_word(ps.p, XWORD{XIS::PUT}) || !xcc_write_word(ps.p, XWORD{U16(t.hash)})) {
-			return false;
-		}
-		++*count;
-	}
-	if (!xcc_write_word(ps.p, XWORD{XIS::PUT}) || !xcc_write_word(ps.p, XWORD{U16(0)})) {
+	U16 length = 0;
+	if (!manage_state(
+		try_quoted_chars(new_state(ps.end), &length) &&
+		xcc_write_word(ps.p, XWORD{XIS::PUT}) &&
+		xcc_write_word(ps.p, XWORD{0})
+	)) {
 		return false;
 	}
-	++*count;
+	count = length + 1;
 	return true;
 }
 
-static bool try_opt_arr_def_expr(xcc_parser_state ps, xcc_symbol *sym)
+// Values are evaluated left to right. Once a literal is complete, move its
+// words into the reserved block (allocated from high addresses down), leaving
+// one pointer in its place. depth counts live words above the block.
+static bool emit_inline_literal(xcc_parser_state &ps, unsigned depth, unsigned &storage, unsigned nesting)
 {
-	++sym->size;
-	token p = peek(ps.p);
-	if (!xcc_write_rel(ps.p, sym)) {
+	U16 count = 0;
+	if (match(ps.p, xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE)) {
+		if (!try_str_lit(new_state(xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE), count)) {
+			return false;
+		}
+	} else if (!match(ps.p, xbtoken::OPERATOR_ENCLOSE_BRACE_L) ||
+		!try_value_list(new_state(xbtoken::OPERATOR_ENCLOSE_BRACE_R), depth, count, storage, nesting + 1) ||
+		!match(ps.p, xbtoken::OPERATOR_ENCLOSE_BRACE_R)) {
 		return false;
 	}
-	++ps.p->out.buffer[ps.p->out.size - 2].u; // Make the 'xcc_write_rel' point to one address higher than the array pointer (where the array is located).
-	if (p.user_type == ps.end || p.user_type == xbtoken::OPERATOR_COMMA) {
+	if (!count) {
+		set_error(ps.p, ps.p->in.last, xcc_error::ZERO);
+		return false;
+	}
+	storage += count;
+	// Each MOVU pops one value, so the distance to its destination is constant.
+	for (unsigned i = 0; i < count; ++i) {
+		if (!emit_stack_address(ps.p, depth + storage) || !xcc_write_word(ps.p, XWORD{XIS::MOVU})) {
+			return false;
+		}
+	}
+	return emit_stack_address(ps.p, depth + storage - 1);
+}
+
+static bool try_inline_literal(xcc_parser_state ps, unsigned depth, unsigned &out_storage, unsigned nesting)
+{
+	unsigned storage = out_storage;
+	if (!manage_state(emit_inline_literal(ps, depth, storage, nesting))) {
+		return false;
+	}
+	out_storage = storage;
+	return true;
+}
+
+static bool emit_value_list(xcc_parser_state &ps, unsigned depth, U16 &count, unsigned &storage, unsigned nesting)
+{
+	// A run of opening braces consumes parser stack before emitting any code.
+	if (nesting > 64) {
+		set_error(ps.p, ps.p->in.last, xcc_error::MEMORY);
+		return false;
+	}
+	for (;;) {
+		const unsigned type = peek(ps.p).user_type;
+		if (type == ps.end) {
+			// A trailing comma is valid in an initializer but not in a call.
+			return !count || ps.end == xbtoken::OPERATOR_ENCLOSE_BRACE_R;
+		}
+		if (type == xbtoken::OPERATOR_ENCLOSE_BRACE_L || type == xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE) {
+			if (!try_inline_literal(new_state(ps.end), depth + count, storage, nesting)) {
+				return false;
+			}
+		} else if (!try_expr(new_state(ps.end))) {
+			return false;
+		}
+		if (count == 0xffff) {
+			set_error(ps.p, ps.p->in.last, xcc_error::MEMORY);
+			return false;
+		}
+		++count;
+		if (!match(ps.p, xbtoken::OPERATOR_COMMA)) {
+			return true;
+		}
+	}
+}
+
+static bool try_value_list(xcc_parser_state ps, unsigned depth, U16 &out_count, unsigned &out_storage, unsigned nesting)
+{
+	U16 count = 0;
+	unsigned storage = out_storage;
+	if (!manage_state(emit_value_list(ps, depth, count, storage, nesting))) {
+		return false;
+	}
+	out_count = count;
+	out_storage = storage;
+	return true;
+}
+
+static bool emit_auto_array(xcc_parser_state &ps, xcc_symbol *sym, bool sized, bool assignment_already_consumed = false)
+{
+	const unsigned pointer_index = ps.p->out.size + 1;
+	if (!xcc_write_rel(ps.p, sym, 1)) {
+		return false;
+	}
+	const unsigned next = peek(ps.p).user_type;
+	if (sized && (next == ps.end || next == xbtoken::OPERATOR_COMMA)) {
+		++sym->size;
 		return
 			xcc_write_word(ps.p, XWORD{XIS::PUT})           &&
 			xcc_write_word(ps.p, XWORD{U16(sym->size - 1)}) &&
 			xcc_write_word(ps.p, XWORD{XIS::PUSH});
 	}
-	U16 count = 0;
-	bool is_str = false;
-	if (
-		manage_state(
-			match(ps.p, xbtoken::OPERATOR_ASSIGNMENT_SET) &&
-			(
-				(
-					match        (ps.p, xbtoken::OPERATOR_ENCLOSE_BRACE_L)              &&
-					try_expr_list(new_state(xbtoken::OPERATOR_ENCLOSE_BRACE_R), &count) &&
-					match        (ps.p, xbtoken::OPERATOR_ENCLOSE_BRACE_R)
-				) ||
-				(
-					match        (ps.p, xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE)                       &&
-					(is_str = try_str_lit(new_state(xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE), &count)) &&
-					match        (ps.p, xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE)
-				)
-			)
-		)
-	) {
-		if (is_str) {
-			++sym->size; // NOTE: Make room for the implicit null terminator.
-		}
-		if (sym->size - 1 != count) {
-			set_error(ps.p, sym->tok, xcc_error::VERIFY);
-			return false;
-		}
-		if (count == 0) {
-			set_error(ps.p, sym->tok, xcc_error::ZERO);
-			return false;
-		}
-		return true;
-	}
-	return false;
-}
-
-static bool try_arr_def_expr(xcc_parser_state ps, xcc_symbol *sym)
-{
-	token p = peek(ps.p);
-	if (!xcc_write_rel(ps.p, sym)) {
+	if (!assignment_already_consumed && !match(ps.p, xbtoken::OPERATOR_ASSIGNMENT_SET)) {
 		return false;
 	}
-	++ps.p->out.buffer[ps.p->out.size - 2].u; // Make the 'xcc_write_rel' point to one address higher than the array pointer (where the array is located).
+	unsigned size_index = 0, storage = 0;
 	U16 count = 0;
-	if (
-		manage_state(
-			match(ps.p, xbtoken::OPERATOR_ASSIGNMENT_SET) &&
-			(
-				(
-					match        (ps.p, xbtoken::OPERATOR_ENCLOSE_BRACE_L)              &&
-					try_expr_list(new_state(xbtoken::OPERATOR_ENCLOSE_BRACE_R), &count) &&
-					match        (ps.p, xbtoken::OPERATOR_ENCLOSE_BRACE_R)
-				) ||
-				(
-					match        (ps.p, xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE)              &&
-					try_str_lit  (new_state(xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE), &count) &&
-					match        (ps.p, xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE)
-				)
-			)
-		)
-	) {
-		sym->size += count;
-		if (count == 0) {
-			set_error(ps.p, sym->tok, xcc_error::ZERO);
+	const bool str = match(ps.p, xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE);
+	if (str) {
+		if (!try_str_lit(new_state(xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE), count)) {
 			return false;
 		}
-		return true;
+	} else if (!match(ps.p, xbtoken::OPERATOR_ENCLOSE_BRACE_L) ||
+		!reserve_literals(new_state(xbtoken::OPERATOR_ENCLOSE_BRACE_R), size_index) ||
+		!try_value_list(new_state(xbtoken::OPERATOR_ENCLOSE_BRACE_R), 0, count, storage) ||
+		!match(ps.p, xbtoken::OPERATOR_ENCLOSE_BRACE_R)) {
+		return false;
 	}
-	return false;
+	if (sized && count != sym->size + (str ? 1 : 0)) {
+		set_error(ps.p, sym->tok, xcc_error::VERIFY);
+		return false;
+	}
+	if (!count) {
+		set_error(ps.p, sym->tok, xcc_error::ZERO);
+		return false;
+	}
+	sym->size = count + 1;
+	if (!storage) { return true; }
+	// Layout: pointer, nested storage, outer elements. Account for the extra
+	// words separately so sizeof only counts the outer elements.
+	ps.p->out.buffer[size_index].u = storage;
+	ps.p->out.buffer[pointer_index].u += storage;
+	return xcc_add_memory(ps.p, storage);
+}
+
+static bool try_auto_array(xcc_parser_state ps, xcc_symbol *sym, bool sized)
+{
+	// xcc_add_memory needs the updated size to locate the backing storage.
+	const U16 size = sym->size;
+	if (!manage_state(emit_auto_array(ps, sym, sized))) {
+		sym->size = size;
+		return false;
+	}
+	return true;
+}
+
+static bool try_auto_pointer_init(xcc_parser_state ps, xcc_symbol *sym)
+{
+	const U16 size = sym->size;
+	sym->is_array = false;
+	if (!manage_state(emit_auto_array(ps, sym, false, true))) {
+		sym->size = size;
+		return false;
+	}
+	sym->size = 1;
+	return true;
 }
 
 static bool try_new_arr_item(xcc_parser_state ps)
@@ -1981,16 +2062,17 @@ static bool try_new_arr_item(xcc_parser_state ps)
 		manage_state(
 			match                       (ps.p, token::ALIAS, &t)                                    &&
 			(sym = xcc_add_var(t, ps.p)) != NULL                                                    &&
+			(sym->is_array = true)                                                                 &&
 			match                       (ps.p, xbtoken::OPERATOR_ENCLOSE_BRACKET_L)                 &&
 			(
 				(
 					try_lit_expr        (new_state(xbtoken::OPERATOR_ENCLOSE_BRACKET_R), sym->size) &&
 					match               (ps.p, xbtoken::OPERATOR_ENCLOSE_BRACKET_R)                 &&
-					try_opt_arr_def_expr(new_state(xbtoken::OPERATOR_SEMICOLON), sym)
+					try_auto_array      (new_state(xbtoken::OPERATOR_SEMICOLON), sym, true)
 				)                                                                                   ||
 				(
 					match               (ps.p, xbtoken::OPERATOR_ENCLOSE_BRACKET_R)                 &&
-					try_arr_def_expr    (new_state(xbtoken::OPERATOR_SEMICOLON), sym)
+					try_auto_array      (new_state(xbtoken::OPERATOR_SEMICOLON), sym, false)
 				)
 			)                                                                                       &&
 			(
@@ -2020,7 +2102,14 @@ static bool try_opt_var_def_expr(xcc_parser_state ps)
 	if (
 		manage_state(
 			match   (ps.p, xbtoken::OPERATOR_ASSIGNMENT_SET) &&
-			try_expr(new_state(xbtoken::OPERATOR_SEMICOLON))
+			(
+				(
+					(peek(ps.p).user_type == xbtoken::OPERATOR_ENCLOSE_BRACE_L ||
+					 peek(ps.p).user_type == xbtoken::OPERATOR_ENCLOSE_DOUBLEQUOTE) &&
+					try_auto_pointer_init(new_state(xbtoken::OPERATOR_SEMICOLON), ps.p->scopes.symbols + ps.p->scopes.count - 1)
+				) ||
+				try_expr(new_state(xbtoken::OPERATOR_SEMICOLON))
+			)
 		)
 	) {
 		return true;
@@ -2205,6 +2294,7 @@ static bool try_new_sarr_item(xcc_parser_state ps)
 		manage_state(
 			match                    (ps.p, token::ALIAS, &t)                                    &&
 			(sym = xcc_add_var(t, ps.p)) != NULL                                                 && // NOTE: Array pointers are still AUTO rather than STATIC. However, we need to change that type to STATIC later (not because the pointer is not auto, but because we need to be able to identify that it is pointing to a static array).
+			(sym->is_array = true)                                                              &&
 			match                    (ps.p, xbtoken::OPERATOR_ENCLOSE_BRACKET_L)                 &&
 			(
 				(
@@ -2593,7 +2683,7 @@ static bool try_lval(xcc_parser_state ps)
 	if (
 		manage_state(
 			try_put_index_addr(new_state(ps.end)) ||
-			try_put_var_addr  (new_state(ps.end)) ||
+			try_put_var_addr  (new_state(ps.end), false) ||
 			try_redir_lval    (new_state(ps.end), xcc_symbol::TYPE_UNSIGNED)
 		)
 	) {
@@ -3091,13 +3181,21 @@ static bool try_include(xcc_parser_state ps)
 static bool try_fn_def(xcc_parser_state ps)
 {
 	U16   guard_jmp_idx = 0;
+	U16   entry = 0;
 	token t;
-	bool verify_params = false;
+	if (!manage_state(match(ps.p, token::ALIAS, &t))) {
+		return false;
+	}
+	// A forward declaration predates the restore point. Parameter parsing
+	// updates it in place so recursive calls can see the signature.
+	xcc_symbol *decl = xcc_find_fn(t.text, ps.p);
+	xcc_symbol *old_param = decl ? decl->param : NULL;
+	const U16 old_count = decl ? decl->param_count : 0;
+	ps.p->fn = decl;
 	if (
 		manage_state(
-			match            (ps.p,  token::ALIAS, &t)                                           &&
 			(
-				(verify_params = ((ps.p->fn = xcc_find_fn(t.text, ps.p)) != NULL)) ||
+				decl != NULL ||
 				(
 					(ps.p->fn = xcc_add_fn(t, ps.p)) != NULL  &&
 					emit_empty_symbol_storage(ps.p, ps.p->fn) &&
@@ -3110,11 +3208,11 @@ static bool try_fn_def(xcc_parser_state ps)
 			xcc_write_word   (ps.p, XWORD{0})                                                    && // 3/5 The jump-to address. Insert any value temporarily. This will be changed later.
 			xcc_write_word   (ps.p, XWORD{XIS::RLA})                                             && // 4/5 Make the jump-to address relative to A.
 			xcc_write_word   (ps.p, XWORD{XIS::JMP})                                             && // 5/5 Perform jump.
-			(ps.p->fn->link == 0 || (ps.p->out.buffer[ps.p->fn->link].u = ps.p->out.size))       && // 1/1 Record first instruction address in function variable store.
+			(entry = ps.p->out.size)                                                             &&
 			xcc_write_word   (ps.p, XWORD{XIS::SVC})                                             &&
 			match            (ps.p, xbtoken::OPERATOR_ENCLOSE_PARENTHESIS_L)                     &&
 			xcc_push_scope   (ps.p)                                                              && // 1/1 Push a parameter scope.
-			try_opt_fn_params(new_state(xbtoken::OPERATOR_ENCLOSE_PARENTHESIS_R), verify_params) && // 1/1 Scan for parameters, and only verify number against a forward declared function.
+			try_opt_fn_params(new_state(xbtoken::OPERATOR_ENCLOSE_PARENTHESIS_R), decl != NULL)  && // Verify parameter count against a forward declaration.
 			adjust_fn_rel_ptr(new_state(ps.end))                                                 &&
 			xcc_push_scope   (ps.p)                                                              && // 1/1 Push a local variable scope.
 			match            (ps.p, xbtoken::OPERATOR_ENCLOSE_PARENTHESIS_R)                     &&
@@ -3128,9 +3226,16 @@ static bool try_fn_def(xcc_parser_state ps)
 		)
 	) {
 		ps.p->out.buffer[guard_jmp_idx].u = ps.p->out.size;
-		ps.p->fn->link = 0;
+		if (ps.p->fn->link != 0) {
+			ps.p->out.buffer[ps.p->fn->link].u = entry;
+			ps.p->fn->link = 0;
+		}
 		ps.p->fn = NULL;
 		return true;
+	}
+	if (decl) {
+		decl->param = old_param;
+		decl->param_count = old_count;
 	}
 	return false;
 }

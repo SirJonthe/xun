@@ -141,6 +141,7 @@ struct xcc_symbol
 	xcc_symbol *param;       // For functions, this points to the first parameter. For parameters, this points to the next parameter. For groups, this points to the first member. For members this points to the next member.
 	chars       file;        // The short name of the file this symbol was declared in.
 	bool        exported;    // True when the symbol was declared in a header and is visible to later translation units.
+	bool        is_array;    // True for an explicit array binding whose pointer cannot be reassigned.
 };
 
 /// @brief The data structure containing the current state of declared and defined symbols in the compiler.

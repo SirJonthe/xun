@@ -243,6 +243,50 @@ CC0_UTEST_BEGIN(xb_lex_and_parse_implicit_zero_arr)
 }
 CC0_UTEST_END(xb_lex_and_parse_implicit_zero_arr, false)
 
+CC0_UTEST_BEGIN(xb_lex_and_parse_invalid_inline_literals)
+{
+	const struct { const char *code; U16 error; } cases[] = {
+		{"f(p) {} auto x = f({});", xcc_error::ZERO},
+		{"auto x[] = {1, {}};", xcc_error::ZERO},
+		{"auto x[1] = {{1}, {2}};", xcc_error::VERIFY},
+		{"f(p) {} auto x = f(\"text\", {1});", xcc_error::VERIFY},
+		{"auto x[] = {{1, 2};", xcc_error::UNEXPECTED},
+		{"auto x[] = {\"unfinished};", xcc_error::UNEXPECTED}
+	};
+	for (const auto &test : cases) {
+		XWORD binary[256];
+		xcc_out out = xb(init_lexer(chars::view{test.code, unsigned(std::strlen(test.code)), 0}), LIBB, xcc_binary{binary, 256, 0});
+		CC0_UTEST_ASSERT(out.error.code, ==, test.error);
+	}
+}
+CC0_UTEST_END(xb_lex_and_parse_invalid_inline_literals, false)
+
+CC0_UTEST_BEGIN(xb_lex_and_parse_array_binding)
+{
+	const char *cases[] = {
+		"auto x[] = {1, 2}; x = 0;",
+		"auto x[] = {1, 2}; x += 1;",
+		"auto x[] = {1, 2}; ++x;",
+		"auto x[] = {1, 2}; x++;"
+	};
+	for (const char *code : cases) {
+		XWORD binary[256];
+		xcc_out out = xb(init_lexer(chars::view{code, unsigned(std::strlen(code)), 0}), LIBB, xcc_binary{binary, 256, 0});
+		CC0_UTEST_ASSERT(out.errors, !=, 0);
+	}
+}
+CC0_UTEST_END(xb_lex_and_parse_array_binding, false)
+
+CC0_UTEST_BEGIN(xb_lex_and_parse_mutable_array_pointer)
+{
+	const char CODE[] = "auto y = {1, 2, 3}; auto p = y;";
+	XWORD binary[256];
+	xcc_out out = xb(init_lexer(chars::view{CODE, sizeof(CODE), 0}), LIBB, xcc_binary{binary, 256, 0});
+	print_err(out);
+	CC0_UTEST_ASSERT(out.errors, ==, 0);
+}
+CC0_UTEST_END(xb_lex_and_parse_mutable_array_pointer, false)
+
 CC0_UTEST_BEGIN(xb_lex_and_parse_explicit_zero_static_arr)
 {
 	const char CODE[] = "static x[0] = {};";

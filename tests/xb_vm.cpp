@@ -200,6 +200,121 @@ CC0_UTEST_BEGIN(xb_vm_logical_nonzero_operands)
 }
 CC0_UTEST_END(xb_vm_logical_nonzero_operands, false)
 
+CC0_UTEST_BEGIN(xb_vm_inline_arguments)
+{
+	const char CODE[] = R"xb(
+		auto result = 0, i = 1;
+		first(p) { return p[0]; }
+		check(a, fmt, p, b) {
+			if (fmt[0] != '\n' || fmt[1] != 'X' || fmt[2] != 0) { return 0; }
+			fmt[1] = 'Y';
+			if (p[2][0] != 'Y' || p[2][1] != 0) { return 0; }
+			return a * 1000 + p[0] * 100 + p[1][0] * 10 + b;
+		}
+		main(a,b) {
+			auto fn = check;
+			result = 5 + fn(i++, "\nX", {i++, {first({i++})}, "Y"}, i++);
+			if (0 && first({i++})) { result = 0; }
+			auto after = 17;
+			if (i != 5 || after != 17 || first("") != 0) { result = 0; }
+		}
+	)xb";
+	XWORD binary[2048];
+	xcc_out out = xb(init_lexer(chars::view{CODE, sizeof(CODE), 0}), LIBB, xcc_binary{binary, 2048, 0});
+	print_err(out);
+	CC0_UTEST_ASSERT(out.errors, ==, 0);
+	Computer m(true);
+	m.PowerOn();
+	m.BootDisk(binary, out.binary.size);
+	m.Run(10);
+	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 1239);
+}
+CC0_UTEST_END(xb_vm_inline_arguments, false)
+
+CC0_UTEST_BEGIN(xb_vm_inline_stack_reuse)
+{
+	const char CODE[] = R"xb(
+		auto result = 0;
+		first(p) { return p[0]; }
+		use(ch, p) { return ch + p[0] + p[1][0]; }
+		main(a,b) {
+			auto i = 0;
+			while (i < 20) {
+				result += use(first(")\"//"), {i++, {1}});
+			}
+			auto after = 17;
+			result += after;
+		}
+	)xb";
+	XWORD binary[1024];
+	xcc_out out = xb(init_lexer(chars::view{CODE, sizeof(CODE), 0}), LIBB, xcc_binary{binary, 1024, 0});
+	print_err(out);
+	CC0_UTEST_ASSERT(out.errors, ==, 0);
+	Computer m(true);
+	m.PowerOn();
+	m.BootDisk(binary, out.binary.size);
+	m.Run(10);
+	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 20 * (')' + 1) + 190 + 17);
+}
+CC0_UTEST_END(xb_vm_inline_stack_reuse, false)
+
+CC0_UTEST_BEGIN(xb_vm_nested_auto_arrays)
+{
+	const char CODE[] = R"(
+		auto result = 0, table[] = {{1, 2}, {3, 4}}, guard = 7;
+		read(p) { return p[0]; }
+		main(a,b) {
+			auto i = 0;
+			while (i < 3) {
+				auto x[3] = {i++, {i++, {"ok"}}, i++}, tail = 8;
+				read({"overwrite", {9, 10}});
+				table[1][1] += x[1][0];
+				if (sizeof(x) == 3 && x[0] == 0 && x[2] == 2 && x[1][1][0][1] == 'k') {
+					result = tail + guard + table[1][1];
+				}
+			}
+			auto after = 11;
+			result += after;
+		}
+	)";
+	XWORD binary[2048];
+	xcc_out out = xb(init_lexer(chars::view{CODE, sizeof(CODE), 0}), LIBB, xcc_binary{binary, 2048, 0});
+	print_err(out);
+	CC0_UTEST_ASSERT(out.errors, ==, 0);
+	Computer m(true);
+	m.PowerOn();
+	m.BootDisk(binary, out.binary.size);
+	m.Run(10);
+	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 31);
+}
+CC0_UTEST_END(xb_vm_nested_auto_arrays, false)
+
+CC0_UTEST_BEGIN(xb_vm_mutable_array_pointer)
+{
+	const char CODE[] = R"(
+		auto result = 0;
+		read(p) { return p[0]; }
+		main(a,b) {
+			auto y = {1, 2, 3};
+			result = sizeof(y) + read(y);
+			auto p = y;
+			result += sizeof(p);
+			auto x[] = {1, 2, 3};
+			result += sizeof(x);
+		}
+	)";
+	XWORD binary[1024];
+	xcc_out out = xb(init_lexer(chars::view{CODE, sizeof(CODE), 0}), LIBB, xcc_binary{binary, 1024, 0});
+	print_err(out);
+	CC0_UTEST_ASSERT(out.errors, ==, 0);
+	Computer m(true);
+	m.PowerOn();
+	m.BootDisk(binary, out.binary.size);
+	m.Run(10);
+	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 6);
+}
+CC0_UTEST_END(xb_vm_mutable_array_pointer, false)
+
 CC0_UTEST_BEGIN(xb_vm_if_and11_assignment)
 {
 	const char CODE[] = "auto x = 0x00fe; main(a,b) { if (1&&1) { x = 0xfe00; } }";

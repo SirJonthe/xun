@@ -96,7 +96,7 @@ static U16 xcc_symbol_stack_size(const xcc_symbol *sym)
 	return sym->storage != xcc_symbol::STORAGE_STATIC ?
 		sym->size :
 		(
-			sym->size <= 1 ?
+			!sym->is_array ?
 				0 :
 				1
 		);
@@ -243,7 +243,7 @@ bool xcc_write_rel(xcc_parser *p, const xcc_symbol *sym, U16 offset)
 	return
 		xcc_write_word(p, XWORD{XIS::PUT})                  &&
 		xcc_write_word(p, XWORD{U16(sym->data.u + offset)}) &&
-		sym->storage == xcc_symbol::STORAGE_STATIC && sym->size <= 1 ? xcc_write_word(p, XWORD{XIS::RLA}) : ( // NOTE: STATIC variables use RLA, but STATIC arrays use RLB/RLC
+		sym->storage == xcc_symbol::STORAGE_STATIC && !sym->is_array ? xcc_write_word(p, XWORD{XIS::RLA}) : ( // NOTE: STATIC variables use RLA, but STATIC arrays use RLB/RLC
 			sym->scope_index > 0 ?
 				xcc_write_word(p, XWORD{XIS::RLC}) :
 				xcc_write_word(p, XWORD{XIS::RLB})
@@ -333,6 +333,7 @@ xcc_symbol *xcc_add_symbol(const token &tok, unsigned storage, xcc_parser *p, U1
 	sym.link        = 0;
 	sym.file        = p->file;
 	sym.exported    = false;
+	sym.is_array    = false;
 	switch (storage) {
 	case xcc_symbol::STORAGE_PARAM:
 	case xcc_symbol::STORAGE_LIT:
@@ -353,8 +354,9 @@ bool xcc_add_memory(xcc_parser *p, U16 size)
 {
 	token empty = new_token("", 0, token::NONE, token::NONE);
 	xcc_symbol *sym = xcc_add_symbol(empty, xcc_symbol::STORAGE_AUTO, p, next_mem_addr(p->scopes));
+	if (sym == NULL) { return false; }
 	sym->size = size;
-	return sym != NULL;
+	return true;
 }
 
 xcc_symbol *xcc_add_var(const token &tok, xcc_parser *p)
@@ -547,6 +549,9 @@ xcc_parser_state xcc_new_state(xcc_parser *p, const xcc_parser_state *ps, unsign
 	return nps;
 }
 
+// Rollback is shallow: it discards appended words and symbols by restoring
+// their counts, but cannot undo edits to existing entries or output arguments.
+// Defer those writes until success, or save and restore them in the caller.
 bool xcc_manage_state(xcc_parser_state &ps, bool success)
 {
 	if (!success) {

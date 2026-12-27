@@ -109,28 +109,17 @@ sh_start( void )
 	sh_run = TRUE;
 
 	while (sh_run) {
-		{
-			static prompt[] = "\n[%s@%s %s] $ ";
-			auto params[] = { usr, host, wd };
-			printf(prompt, params);
-		}
+		printf("\n[%s@%s %s] $ ", {usr, host, wd});
 
 		auto in[256];
 		auto in_n = gets(in, sizeof(in));
-		{
-			static fmt[] = "\n";
-			printf(fmt, NULL);
-		}
+		printf("\n", NULL);
 
 		auto status = sh_exec_line(in, in_n);
 		if (status == -1) {
-			static fmt[] = "command not found: %s\n";
-			auto prm[] = { in };
-			printf(fmt, prm);
+			printf("command not found: %s\n", {in});
 		} else if (status != EXIT_SUCCESS) {
-			static fmt[] = "command failed: %s\n";
-			auto prm[] = { in };
-			printf(fmt, prm);
+			printf("command failed: %s\n", {in});
 		}
 	}
 }
