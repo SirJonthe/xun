@@ -58,6 +58,70 @@ CC0_UTEST_BEGIN(xb_vm_loaded_program)
 }
 CC0_UTEST_END(xb_vm_loaded_program, false)
 
+CC0_UTEST_BEGIN(xb_vm_extern)
+{
+	// Each caller copies the next image into a local array, as a loader would.
+	const char *sources[] = {
+		R"(
+			auto total = 10;
+			add(a, b, strings) {
+				if (strings[0][0] != 'A') { return 0; }
+				total += a * 100 + b * 10 + strings[0][0];
+				return total;
+			}
+			main(argc, argv) {
+				auto image[512], src = 0x4000, i = 0;
+				while (i < 512) { image[i] = src[i]; ++i; }
+				if (image(1, {add}) != 42) { return 1; }
+				return total;
+			}
+		)",
+		R"(
+			auto n = 40;
+			next() { return ++n; }
+			main(argc, argv) {
+				auto image[512], src = 0x5000, i = 0;
+				while (i < 512) { image[i] = src[i]; ++i; }
+				if (image(2, {argv[0], next}) != 1) { return 0; }
+				return n;
+			}
+		)",
+		R"(
+			#include <extern>
+			auto marker = 7;
+			local(x) { return marker + x; }
+			main(argc, argv) {
+				auto first = extern(argv[1], 0, 0);
+				if (extern(argv[0], 3, {2, 3, {"A"}}) != 305) { return 0; }
+				if (extern(argv[1], 0, 0) != 42) { return 0; }
+				return extern(local, 1, {first}) == 48;
+			}
+		)"
+	};
+	Computer m(true);
+	m.PowerOn();
+	U16 result = 0;
+	for (unsigned i = 0; i < 3; ++i) {
+		XWORD binary[512];
+		const chars::view code{sources[i], unsigned(std::strlen(sources[i])), 0};
+		xcc_out out = xb(init_lexer(code), LIBB, xcc_binary{binary, 512, 0});
+		print_err(out);
+		CC0_UTEST_ASSERT(out.errors, ==, 0);
+		if (!i) {
+			call_xb(m, binary, out.binary.size);
+			result = out.binary.size + 1;
+		} else {
+			for (unsigned j = 0; j < out.binary.size; ++j) {
+				m.Poke(0x3000 + i * 0x1000 + j, binary[j]);
+			}
+		}
+	}
+	m.Run(1000);
+	CC0_UTEST_ASSERT(m.IsPoweredOff(), ==, true);
+	CC0_UTEST_ASSERT(m.Peek(result).u, ==, 305);
+}
+CC0_UTEST_END(xb_vm_extern, false)
+
 CC0_UTEST_BEGIN(xb_vm_global_var_assignment)
 {
 	const char CODE[] = "auto a = 0xfefe;";

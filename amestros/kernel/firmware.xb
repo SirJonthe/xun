@@ -556,6 +556,9 @@ i_print_sys_info( void )
 	d_printf("RAM available: %u/%u words\n", { ram_remaining, 0xffff });
 	
 	d_printf("syscall table: %x\n", { syscall_table });
+	if (syscall_table != 0x0018) { // NOTE: If this error triggers, update Lib B systable address constant, as well as this constant.
+		d_printf("\#0eL\#0ei\#0eb\#0e \#0eB\#0e \#0ed\#0eo\#0ee\#0es\#0e \#0en\#0eo\#0et\#0e \#0ep\#0eo\#0ei\#0en\#0et\#0e \#0et\#0eo\#0e \#0es\#0ey\#0es\#0ec\#0ea\#0el\#0el\#0e \#0et\#0ea\#0eb\#0el\#0ee\n\#0eU\#0ep\#0ed\#0ea\#0et\#0ee\#0e \#0eL\#0ei\#0eb\#0e \#0eB\#0e \#0ea\#0en\#0ed\#0e \#0er\#0ee\#0ec\#0eo\#0em\#0ep\#0ei\#0el\#0ee", NULL);
+	}
 }
 
 d_init_keyboard( void )

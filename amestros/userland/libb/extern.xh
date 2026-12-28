@@ -1,0 +1,8 @@
+/// @brief Calls a function that was potentially defined behind the current program in the program stack, in a calling XB program. This allows an application to make calls to, e.g. shared pre-loaded libraries.
+/// @param fn The pointer to the function that was potentially defined behind the current program.
+/// @param argc The number of arguments supplied in `argv`. Not to be confused with the `argc` for whole program, or `main`, calls.
+/// @param argv An array supplying exactly `argc` argument words in declaration order. Not to be confused with the `argv` for whole program, or `main`, calls.
+/// @note Pass (fn_ptr, 0, 0) for a function with no arguments.
+/// @warning This function can not be used to call functions defined ahead of the current program.
+/// @returns The function's result word.
+extern(fn, argc, argv);

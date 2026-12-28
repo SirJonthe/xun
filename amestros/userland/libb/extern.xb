@@ -1,0 +1,54 @@
+#include <extern>
+
+extern(fn, argc, argv)
+{
+	auto image, globals;
+	asm {
+		put $entry, $base.
+		mov globals, image.
+	}
+
+	// Each program's SVA frame saves its parent's A and B below B.
+	while (fn < image) {
+		image = globals[-3];
+		globals = globals[-2];
+	}
+
+	asm {
+		// Materialize the local return label before building the call frame.
+		put %resume.
+		mov *.
+
+		// OFA subtracts offsets from A, B, C and SP. Leave the inverse
+		// switch below the result slot so it is ready when fn returns.
+		put image, $entry.
+		sub.
+		put globals, $base.
+		sub.
+		put 0, 4.
+		put 0, %resume.
+	}
+	while (argc--) {
+		asm put @argv.
+		++argv;
+	}
+	asm {
+		// Switch A and B, retaining our C and the target on top of stack.
+		put fn, $entry, image.
+		sub.
+		put $base, globals.
+		sub.
+		put 0, 4.
+		ofa.
+		lda.
+		jmp.
+
+		%resume:
+		// Our saved SP points to the return IP, one word above our result.
+		put @$frame, 1.
+		sub.
+		mov.
+		ofa.
+		lda.
+	}
+}

@@ -272,6 +272,22 @@ Include directives are only valid in the global scope. It is recommended to only
 ## Standard library
 XB comes with a small set of essential tools for writing applcations and utilizing XUN hardware.
 
+### Calling a function in a parent program
+`#include <extern>` compiles a local copy of `extern(fn, argc, argv)` into the caller. Pass a function address, its exact parameter count, and an array of argument words in declaration order. The result is the function's return word.
+
+```
+#include <extern>
+
+copy(copy_fn, dst, src, n)
+{
+	return extern(copy_fn, 3, {dst, src, n});
+}
+```
+
+Use `extern(fn, 0, 0)` for no arguments. A nested array or string contributes one pointer argument.
+
+`extern` assumes each child image is loaded above its parent's image on the stack. It follows saved program frames until the target is at or above the image base, calls the function with that program's code and globals, then restores the caller's context. The caller must supply a valid function in the current program or a still-active ancestor. The function address and argument count are not checked.
+
 ## Main
 Call the first word of a loaded XB image like a function: `status = bin(argc, argv);` or `status = run(bin, argc, argv);`. Each call initializes the program's globals, calls `main(argc, argv)`, and returns its one-word status. Falling off the end of `main` returns zero.
 
