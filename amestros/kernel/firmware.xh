@@ -3,9 +3,9 @@
 /// @note Sleeps at least the specified number of milliseconds, but may sleep more.
 sleep(ms);
 
-/// @brief Runs a binary file as a program. Returns execution here only once the program is done running.
-/// @param bin The name of the file containing the binary to run.
-run(bin);
+/// @brief Calls a loaded XB image at address bin and returns its status word.
+/// @param argv Address of argc string pointers, or zero when argc is zero.
+run(bin, argc, argv);
 
 /// @brief Turns the computer off.
 /// @note The processor has no control to turn the computer off, so it relies on a specific type of circuit breaker being connected to the machine which it can communicate with.

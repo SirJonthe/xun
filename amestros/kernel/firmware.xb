@@ -31,9 +31,10 @@ sleep(ms)
 	}
 }
 
-run(bin)
+run(bin, argc, argv)
 {
-	return bin();
+	// [ ] don't forget to pass current working directory!
+	return bin(argc, argv);
 }
 
 shutdown( void )

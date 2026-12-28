@@ -213,9 +213,9 @@ sleep(ms)
 	}
 }
 
-run(bin)
+run(bin, argc, argv)
 {
-	return bin();
+	return bin(argc, argv);
 }
 
 shutdown( void )

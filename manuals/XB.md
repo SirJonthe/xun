@@ -273,7 +273,11 @@ Include directives are only valid in the global scope. It is recommended to only
 XB comes with a small set of essential tools for writing applcations and utilizing XUN hardware.
 
 ## Main
-All valid XB programs must have a `main` function. `main` is automatically called without the need for manual function invokation and is considered the first entry-point into an application (this is not a hard rule, however as global initialization may contain calls to functions potentially making such functions called before `main`).
+Call the first word of a loaded XB image like a function: `status = bin(argc, argv);` or `status = run(bin, argc, argv);`. Each call initializes the program's globals, calls `main(argc, argv)`, and returns its one-word status. Falling off the end of `main` returns zero.
+
+The caller pushes a zero result slot, the absolute return address, `argc`, and `argv`, in that order, then jumps to the image. The program preserves A, B, and C with `SVA`/`LDA`. On return only the result remains on the caller's stack. The image may reside at any address outside the active stack and its growth area.
+
+An XB image does not implicitly halt. A directly booted host without a caller must explicitly stop before returning, for example with `asm { halt. }`.
 
 `main` takes two parameters; The first parameter is the number of elements in the second parameter. The second parameter is an array of addresses to strings, where each string represents a string argument passed to the application during startup.
 ```

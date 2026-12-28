@@ -544,20 +544,36 @@ static bool emit_stack_address(xcc_parser *p, unsigned distance)
 		xcc_write_word(p, XWORD{XIS::SUB});
 }
 
+static bool emit_call_start(xcc_parser *p, unsigned &return_ip)
+{
+	if (!xcc_write_word(p, XWORD{XIS::PUT}) || !xcc_write_word(p, XWORD{0})) {
+		return false;
+	}
+	return_ip = p->out.size;
+	return xcc_write_word(p, XWORD{XIS::PUTI}) &&
+		xcc_write_word(p, XWORD{XIS::PUT}) &&
+		xcc_write_word(p, XWORD{0}) &&
+		xcc_write_word(p, XWORD{XIS::ADD});
+}
+
+static bool emit_call_jump(xcc_parser *p, const xcc_symbol *sym, U16 result, unsigned return_ip)
+{
+	if (!(sym ? xcc_write_rel(p, sym) : xcc_write_word(p, XWORD{result})) ||
+		!xcc_write_word(p, XWORD{XIS::AT}) ||
+		!xcc_write_word(p, XWORD{XIS::JMP})) {
+		return false;
+	}
+	p->out.buffer[return_ip + 2].u = p->out.size - return_ip;
+	return true;
+}
+
 static bool emit_call_frame(xcc_parser_state &ps, const xcc_symbol *sym, U16 result)
 {
 	unsigned size_index = 0, storage = 0;
 	U16 count = 0;
+	unsigned return_ip;
 	if (!reserve_literals(ps, size_index) ||
-		!xcc_write_word(ps.p, XWORD{XIS::PUT}) ||
-		!xcc_write_word(ps.p, XWORD{0})) {
-		return false;
-	}
-	const unsigned return_ip = ps.p->out.size;
-	if (!xcc_write_word(ps.p, XWORD{XIS::PUTI}) ||
-		!xcc_write_word(ps.p, XWORD{XIS::PUT}) ||
-		!xcc_write_word(ps.p, XWORD{0}) ||
-		!xcc_write_word(ps.p, XWORD{XIS::ADD}) ||
+		!emit_call_start(ps.p, return_ip) ||
 		!try_value_list(new_state(ps.end), 2, count, storage) ||
 		!match(ps.p, ps.end)) {
 		return false;
@@ -566,12 +582,9 @@ static bool emit_call_frame(xcc_parser_state &ps, const xcc_symbol *sym, U16 res
 		set_error(ps.p, sym->tok, xcc_error::VERIFY);
 		return false;
 	}
-	if (!(sym ? xcc_write_rel(ps.p, sym) : xcc_write_word(ps.p, XWORD{result})) ||
-		!xcc_write_word(ps.p, XWORD{XIS::AT}) ||
-		!xcc_write_word(ps.p, XWORD{XIS::JMP})) {
+	if (!emit_call_jump(ps.p, sym, result, return_ip)) {
 		return false;
 	}
-	ps.p->out.buffer[return_ip + 2].u = ps.p->out.size - return_ip;
 	if (!storage) {
 		return true;
 	}
@@ -3356,60 +3369,75 @@ static bool add_main(xcc_parser *p)
 
 static bool validate_unresolved_functions(xcc_parser_state ps);
 
-static bool emit_call_main(xcc_parser *op)
+static bool emit_program_entry(xcc_parser *p)
 {
-	xcc_symbol *sym = xcc_find_fn(to_chars("main",4), op);
-	if (sym == NULL || sym->param == NULL) { // NOTE: param will be null if there is no formal entry point defined.
-		return true;
+	// B-relative frame: [status, return IP, argc, argv, A, B, C, saved SP].
+	// As for functions, adjust saved SP to point at the return IP.
+	// SVA sets A to the frame, but RLA needs the image base. Use a temporary
+	// save/restore to replace only A with the address of the first instruction.
+	const U16 entry[] = {
+		XIS::SVA, XIS::PUT, 2, XIS::SUB,
+		XIS::SVA, XIS::PUT, U16(-3), XIS::RLA,
+		XIS::PUTI, XIS::PUT, 8, XIS::SUB, XIS::MOVD, XIS::LDA
+	};
+	for (U16 word : entry) {
+		if (!xcc_write_word(p, XWORD{word})) {
+			return false;
+		}
 	}
+	return add_main(p);
+}
 
-	xcc_parser p = *op;
-	// TODO We need to think about how we pass parameters to programs, as well as return values from programs to the calling program. Use function calls as base.
-	// TODO According to B manual "main(); exit();" are implicitly called in that order. Since we have parameters and return values from programs we can do the below:
-	// p.in.l = init_lexer(chars::view{"exit(main(*0x01,*0x02);", 23})); // 0x00 is the return value address, 0x01 is 'argc', and 0x02 is 'argv' (array of pointers).
-	// TODO We should break out "exit" function into a small header so we do not need to include the entire 'libb' for simple programs.
-	p.in = init_lexer(chars::view{ "main(0,0);", 10 });
-	//p.in = init_lexer(chars::view{ "#include<_exit>exit(main(0,0));", 31 });
-	xcc_parser_state ps = xcc_new_state(&p, NULL, token::STOP_EOF, 0, 0, 0);
-	if (
-		manage_state(
-//			try_include  (new_state(ps.end)) &&
-			try_statement(new_state(ps.end))
-		)
-	) {
-		op->out = p.out;
-		return true;
+static bool emit_program_return(xcc_parser *p)
+{
+	const xcc_symbol *main = xcc_find_fn(to_chars("main",4), p);
+	if (main && main->param) {
+		unsigned return_ip;
+		if (!emit_call_start(p, return_ip)) {
+			return false;
+		}
+		for (int offset = -5; offset <= -4; ++offset) {
+			if (!xcc_write_word(p, XWORD{XIS::PUT}) ||
+				!xcc_write_word(p, XWORD{U16(offset)}) ||
+				!xcc_write_word(p, XWORD{XIS::RLB}) ||
+				!xcc_write_word(p, XWORD{XIS::AT})) {
+				return false;
+			}
+		}
+		if (!emit_call_jump(p, main, 0, return_ip) ||
+			!xcc_write_word(p, XWORD{XIS::PUT}) ||
+			!xcc_write_word(p, XWORD{U16(-7)}) ||
+			!xcc_write_word(p, XWORD{XIS::RLB}) ||
+			!xcc_write_word(p, XWORD{XIS::MOVU})) {
+			return false;
+		}
 	}
-	return false;
+	// Copy B back to A through a temporary frame. The final LDA discards
+	// all globals and restores the caller's registers and adjusted SP.
+	const U16 leave[] = {
+		XIS::SVA, XIS::PUT, U16(-3), XIS::RLA,
+		XIS::PUT, U16(-2), XIS::RLA, XIS::AT, XIS::MOVD, XIS::LDA,
+		XIS::LDA, XIS::JMP
+	};
+	for (U16 word : leave) {
+		if (!xcc_write_word(p, XWORD{word})) {
+			return false;
+		}
+	}
+	return true;
 }
 
 static bool try_single_program(xcc_parser_state ps)
 {
 	if (
 		manage_state(
-			xcc_write_word       (ps.p, XWORD{XIS::SVB}) &&
-			add_main             (ps.p)                  &&
+			emit_program_entry   (ps.p)                  &&
 			try_global_statements(new_state(ps.end))     &&
-			emit_call_main       (ps.p)                  &&
+			emit_program_return  (ps.p)                  &&
 			validate_unresolved_functions(new_state(ps.end))
 		)
 	) {
-		// NOTE: xcc_pop_scope not possible since we are at index 0 here.
-		// TODO: Make push and pop scope work here since we rely on some if its logic
-		const U16 lsp = xcc_top_scope_stack_size(ps.p);
-		return
-			(
-				(
-					lsp == 0 ||
-					(
-						xcc_write_word(ps.p, XWORD{XIS::PUT}) &&
-						xcc_write_word(ps.p, XWORD{lsp})      &&
-						xcc_write_word(ps.p, XWORD{XIS::POP})
-					)
-				) &&
-				xcc_write_word(ps.p, XWORD{XIS::LDB})  &&
-				xcc_write_word(ps.p, XWORD{XIS::HALT})
-			);
+		return true;
 	}
 	return false;
 }
@@ -3462,29 +3490,13 @@ static bool try_program(xcc_parser_state ps, const chars::view *source_files, U1
 {
 	if (
 		manage_state(
-			xcc_write_word(ps.p, XWORD{XIS::SVB})                             &&
-			add_main      (ps.p)                                              &&
+			emit_program_entry(ps.p)                                          &&
 			try_files     (new_state(ps.end), source_files, num_source_files) &&
-			emit_call_main(ps.p)                                              &&
+			emit_program_return(ps.p)                                         &&
 			validate_unresolved_functions(new_state(ps.end))
 		)
 	) {
-		// NOTE: xcc_pop_scope not possible since we are at index 0 here.
-		// TODO: Make push and pop scope work here since we rely on some if its logic
-		const U16 lsp = xcc_top_scope_stack_size(ps.p);
-		return
-			(
-				(
-					lsp == 0 ||
-					(
-						xcc_write_word(ps.p, XWORD{XIS::PUT}) &&
-						xcc_write_word(ps.p, XWORD{lsp})      &&
-						xcc_write_word(ps.p, XWORD{XIS::POP})
-					)
-				) &&
-				xcc_write_word(ps.p, XWORD{XIS::LDB})  &&
-				xcc_write_word(ps.p, XWORD{XIS::HALT})
-			);
+		return true;
 	}
 	return false;
 }

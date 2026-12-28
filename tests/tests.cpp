@@ -1,4 +1,18 @@
 #include "tests.h"
+#include <vector>
+
+// Supply a caller for tests that inspect global storage after the image returns.
+U16 call_xb(Computer &m, const XWORD *binary, U16 size)
+{
+	std::vector<XWORD> image(binary, binary + size);
+	image.push_back(XWORD{XIS::HALT});
+	image.push_back(XWORD{0});    // Status
+	image.push_back(XWORD{size}); // Return to HALT
+	image.push_back(XWORD{0});    // argc
+	image.push_back(XWORD{0});    // argv
+	m.BootDisk(image.data(), image.size());
+	return image.size() + 4 + 1; // Skip SVA frame and main pointer.
+}
 
 std::string buffer_file(const std::string &filename)
 {

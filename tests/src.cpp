@@ -23,6 +23,7 @@ CC0_UTEST_BEGIN(xb_compile_firmware)
 		1024
 	);
 	print_err(n);
+	CC0_UTEST_ASSERT(n.errors, ==, 0);
 	CC0_UTEST_ASSERT(n.binary.size, >, 0);
 }
 CC0_UTEST_END(xb_compile_firmware, false)
@@ -67,7 +68,7 @@ CC0_UTEST_BEGIN(xb_shell_command_dispatch)
 		s_load_bootdisk() {}
 		i_print_sys_info() {}
 		sleep(ms) { return 0; }
-		run(bin) { return 0; }
+		run(bin, argc, argv) { return 0; }
 		shutdown() { return 0; }
 		reboot() { ++calls; return 1; }
 		main(a,b) {
@@ -82,9 +83,9 @@ CC0_UTEST_BEGIN(xb_shell_command_dispatch)
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 1);
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 1);
 }
 CC0_UTEST_END(xb_shell_command_dispatch, false)
 
@@ -150,7 +151,7 @@ CC0_UTEST_BEGIN(xb_keyboard_burst)
 	m.Connect(kb, 14);
 	m.PowerOn();
 	kb.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(10);
 	CC0_UTEST_ASSERT(m.IsWaitingForInput(), ==, true);
 
@@ -180,7 +181,7 @@ CC0_UTEST_BEGIN(xb_keyboard_burst)
 	kb.Run(50);
 	m.Run(10);
 	CC0_UTEST_ASSERT(m.IsPoweredOff(), ==, true);
-	const U16 first = m.Peek(out.binary.size + 4).u;
+	const U16 first = m.Peek(globals).u;
 	const U16 second = m.Peek(first + 16).u;
 	const char expected[] = "zallB";
 	for (unsigned i = 0; i < sizeof(expected); ++i) {

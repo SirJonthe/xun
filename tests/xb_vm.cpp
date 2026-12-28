@@ -1,5 +1,63 @@
 #include "tests.h"
 
+CC0_UTEST_BEGIN(xb_vm_loaded_program)
+{
+	const char HOST[] = R"(
+		auto base = 0x4000;
+		main(argc, argv) {
+			auto bin = base, n = 2;
+			if (bin(0, 0) != 0) { return 1; }
+			return bin(n, {"test", "OK"});
+		}
+	)";
+	const char GUEST[] = R"(
+		static expected[] = "OK";
+		auto calls = 0;
+		check(s) { return s[0] == expected[0] && s[1] == expected[1]; }
+		main(argc, argv) {
+			++calls;
+			if (argc) {
+				if (argc != 2 || calls != 1 || !check(argv[1])) { return 2; }
+				return 0xfefe;
+			}
+		}
+	)";
+	XWORD host[512], guest[512];
+	xcc_out h = xb(init_lexer(chars::view{HOST, sizeof(HOST), 0}), LIBB, xcc_binary{host, 512, 0});
+	xcc_out g = xb(init_lexer(chars::view{GUEST, sizeof(GUEST), 0}), LIBB, xcc_binary{guest, 512, 0});
+	print_err(h);
+	print_err(g);
+	CC0_UTEST_ASSERT(h.errors, ==, 0);
+	CC0_UTEST_ASSERT(g.errors, ==, 0);
+	Computer m(true);
+	m.PowerOn();
+	call_xb(m, host, h.binary.size);
+	for (unsigned i = 0; i < g.binary.size; ++i) {
+		m.Poke(0x4000 + i, guest[i]);
+	}
+	for (unsigned call = 0; call < 2; ++call) {
+		for (unsigned i = 0; i < 1000 && m.InstructionPointer() != 0x4000; ++i) {
+			m.Cycle();
+		}
+		CC0_UTEST_ASSERT(m.InstructionPointer(), ==, 0x4000);
+		const U16 a = m.StackOffsetA(), b = m.StackOffsetB(), c = m.StackOffsetC();
+		const U16 sp = m.StackPointer(), resume = m.Peek(sp - 2).u;
+		for (unsigned i = 0; i < 1000 && m.InstructionPointer() != resume; ++i) {
+			m.Cycle();
+		}
+		CC0_UTEST_ASSERT(m.InstructionPointer(), ==, resume);
+		CC0_UTEST_ASSERT(m.StackOffsetA(), ==, a);
+		CC0_UTEST_ASSERT(m.StackOffsetB(), ==, b);
+		CC0_UTEST_ASSERT(m.StackOffsetC(), ==, c);
+		CC0_UTEST_ASSERT(m.StackPointer(), ==, sp - 3);
+		CC0_UTEST_ASSERT(m.Peek(sp - 3).u, ==, (call ? 0xfefe : 0));
+	}
+	m.Run(1);
+	CC0_UTEST_ASSERT(m.IsPoweredOff(), ==, true);
+	CC0_UTEST_ASSERT(m.Peek(h.binary.size + 1).u, ==, 0xfefe);
+}
+CC0_UTEST_END(xb_vm_loaded_program, false)
+
 CC0_UTEST_BEGIN(xb_vm_global_var_assignment)
 {
 	const char CODE[] = "auto a = 0xfefe;";
@@ -11,10 +69,10 @@ CC0_UTEST_BEGIN(xb_vm_global_var_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0xfefe)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0xfefe)
 }
 CC0_UTEST_END(xb_vm_global_var_assignment, false)
 
@@ -29,10 +87,10 @@ CC0_UTEST_BEGIN(xb_vm_if_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0xfe00)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0xfe00)
 }
 CC0_UTEST_END(xb_vm_if_assignment, false)
 
@@ -47,10 +105,10 @@ CC0_UTEST_BEGIN(xb_vm_if_early_exit_assignment_true)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 2)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 2)
 }
 CC0_UTEST_END(xb_vm_if_early_exit_assignment_true, false)
 
@@ -65,10 +123,10 @@ CC0_UTEST_BEGIN(xb_vm_if_early_exit_assignment_false)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 1)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 1)
 }
 CC0_UTEST_END(xb_vm_if_early_exit_assignment_false, false)
 
@@ -83,10 +141,10 @@ CC0_UTEST_BEGIN(xb_vm_if_true_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0xfe00)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0xfe00)
 }
 CC0_UTEST_END(xb_vm_if_true_assignment, false)
 
@@ -101,17 +159,17 @@ CC0_UTEST_BEGIN(xb_vm_if_false_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0x00fe)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0x00fe)
 }
 CC0_UTEST_END(xb_vm_if_false_assignment, false)
 
 CC0_UTEST_BEGIN(xb_vm_if_true_fn_assignment)
 {
 	const char CODE[] = "auto x = 0x00fe; y() { return 10; } z() { return 20; } main(a,b) { if (y() < z()) { x = 0xfe00; } }";
-	XWORD binary[128];
+	XWORD binary[256];
 	clear_mem(binary, sizeof(binary) / sizeof(XWORD));
 	xcc_out out = xb(init_lexer(chars::view{CODE, sizeof(CODE), 0}), LIBB, xcc_binary{binary, sizeof(binary) / sizeof(XWORD), 0});
 	print_err(out);
@@ -119,17 +177,17 @@ CC0_UTEST_BEGIN(xb_vm_if_true_fn_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0xfe00)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0xfe00)
 }
 CC0_UTEST_END(xb_vm_if_true_fn_assignment, false)
 
 CC0_UTEST_BEGIN(xb_vm_if_false_fn_assignment)
 {
 	const char CODE[] = "auto x = 0x00fe; y() { return 10; }; z() { return 20; }; main(a,b) { if (y() > z()) { x = 0xfe00; } }";
-	XWORD binary[128];
+	XWORD binary[256];
 	clear_mem(binary, sizeof(binary) / sizeof(XWORD));
 	xcc_out out = xb(init_lexer(chars::view{CODE, sizeof(CODE), 0}), LIBB, xcc_binary{binary, sizeof(binary) / sizeof(XWORD), 0});
 	print_err(out);
@@ -137,10 +195,10 @@ CC0_UTEST_BEGIN(xb_vm_if_false_fn_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0x00fe)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0x00fe)
 }
 CC0_UTEST_END(xb_vm_if_false_fn_assignment, false)
 
@@ -166,9 +224,9 @@ CC0_UTEST_BEGIN(xb_vm_irq_dispatch_across_layouts)
 		CC0_UTEST_ASSERT(out.errors, ==, 0);
 		Computer m(true);
 		m.PowerOn();
-		m.BootDisk(binary, out.binary.size);
+		const U16 globals = call_xb(m, binary, out.binary.size);
 		m.Run(1);
-		CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 1);
+		CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 1);
 	}
 }
 CC0_UTEST_END(xb_vm_irq_dispatch_across_layouts, false)
@@ -194,9 +252,9 @@ CC0_UTEST_BEGIN(xb_vm_logical_nonzero_operands)
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 26);
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 26);
 }
 CC0_UTEST_END(xb_vm_logical_nonzero_operands, false)
 
@@ -225,9 +283,9 @@ CC0_UTEST_BEGIN(xb_vm_inline_arguments)
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(10);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 1239);
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 1239);
 }
 CC0_UTEST_END(xb_vm_inline_arguments, false)
 
@@ -252,9 +310,9 @@ CC0_UTEST_BEGIN(xb_vm_inline_stack_reuse)
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(10);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 20 * (')' + 1) + 190 + 17);
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 20 * (')' + 1) + 190 + 17);
 }
 CC0_UTEST_END(xb_vm_inline_stack_reuse, false)
 
@@ -283,9 +341,9 @@ CC0_UTEST_BEGIN(xb_vm_nested_auto_arrays)
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(10);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 31);
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 31);
 }
 CC0_UTEST_END(xb_vm_nested_auto_arrays, false)
 
@@ -309,9 +367,9 @@ CC0_UTEST_BEGIN(xb_vm_mutable_array_pointer)
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(10);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 6);
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 6);
 }
 CC0_UTEST_END(xb_vm_mutable_array_pointer, false)
 
@@ -326,10 +384,10 @@ CC0_UTEST_BEGIN(xb_vm_if_and11_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0xfe00)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0xfe00)
 }
 CC0_UTEST_END(xb_vm_if_and11_assignment, false)
 
@@ -344,10 +402,10 @@ CC0_UTEST_BEGIN(xb_vm_if_and10_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0x00fe)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0x00fe)
 }
 CC0_UTEST_END(xb_vm_if_and10_assignment, false)
 
@@ -362,10 +420,10 @@ CC0_UTEST_BEGIN(xb_vm_if_and01_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0x00fe)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0x00fe)
 }
 CC0_UTEST_END(xb_vm_if_and01_assignment, false)
 
@@ -380,10 +438,10 @@ CC0_UTEST_BEGIN(xb_vm_if_and00_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0x00fe)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0x00fe)
 }
 CC0_UTEST_END(xb_vm_if_and00_assignment, false)
 
@@ -398,10 +456,10 @@ CC0_UTEST_BEGIN(xb_vm_if_or11_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0xfe00)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0xfe00)
 }
 CC0_UTEST_END(xb_vm_if_or11_assignment, false)
 
@@ -416,10 +474,10 @@ CC0_UTEST_BEGIN(xb_vm_if_or10_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0xfe00)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0xfe00)
 }
 CC0_UTEST_END(xb_vm_if_or10_assignment, false)
 
@@ -434,10 +492,10 @@ CC0_UTEST_BEGIN(xb_vm_if_or01_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0xfe00)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0xfe00)
 }
 CC0_UTEST_END(xb_vm_if_or01_assignment, false)
 
@@ -452,10 +510,10 @@ CC0_UTEST_BEGIN(xb_vm_if_or00_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0x00fe)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0x00fe)
 }
 CC0_UTEST_END(xb_vm_if_or00_assignment, false)
 
@@ -470,10 +528,10 @@ CC0_UTEST_BEGIN(xb_vm_while)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0xfefe)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0xfefe)
 }
 CC0_UTEST_END(xb_vm_while, false)
 
@@ -488,10 +546,10 @@ CC0_UTEST_BEGIN(xb_vm_else_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0xfe00)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0xfe00)
 }
 CC0_UTEST_END(xb_vm_else_assignment, false)
 
@@ -506,10 +564,10 @@ CC0_UTEST_BEGIN(xb_vm_global_operator_order)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, (10 - 2 * 3 ^ 4 + 5 & 6 | 7 / 2 % 3))
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, (10 - 2 * 3 ^ 4 + 5 & 6 | 7 / 2 % 3))
 }
 CC0_UTEST_END(xb_vm_global_operator_order, false)
 
@@ -524,11 +582,11 @@ CC0_UTEST_BEGIN(xb_vm_global_var_index)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 7).u, ==, 0x00fe)
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 8).u, ==, 0xfe00)
+	CC0_UTEST_ASSERT(m.Peek(globals + 3).u, ==, 0x00fe)
+	CC0_UTEST_ASSERT(m.Peek(globals + 4).u, ==, 0xfe00)
 }
 CC0_UTEST_END(xb_vm_global_var_index, false)
 
@@ -543,11 +601,11 @@ CC0_UTEST_BEGIN(xb_vm_local_var_index_reassign)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 5).u, ==, 0x00fe)
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 6).u, ==, 0xfe00)
+	CC0_UTEST_ASSERT(m.Peek(globals + 1).u, ==, 0x00fe)
+	CC0_UTEST_ASSERT(m.Peek(globals + 2).u, ==, 0xfe00)
 }
 CC0_UTEST_END(xb_vm_local_var_index_reassign, false)
 
@@ -562,11 +620,11 @@ CC0_UTEST_BEGIN(xb_vm_global_arr_assignment)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 5).u, ==, 0xfefe)
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 6).u, ==, 0xefef)
+	CC0_UTEST_ASSERT(m.Peek(globals + 1).u, ==, 0xfefe)
+	CC0_UTEST_ASSERT(m.Peek(globals + 2).u, ==, 0xefef)
 }
 CC0_UTEST_END(xb_vm_global_arr_assignment, false)
 
@@ -581,7 +639,8 @@ CC0_UTEST_BEGIN(xb_vm_fn_call_return)
 
 	U16 FLOW[] = {
 		// Meta instructions
-		XIS::SVB,                                // Program start.
+		XIS::SVA, XIS::PUT, XIS::SUB,
+		XIS::SVA, XIS::PUT, XIS::RLA, XIS::PUTI, XIS::PUT, XIS::SUB, XIS::MOVD, XIS::LDA,
 		XIS::PUT, XIS::RLA,                      // 'main' function pointer storage.
 		
 		// Now we go to 'fn' head.
@@ -594,8 +653,8 @@ CC0_UTEST_BEGIN(xb_vm_fn_call_return)
 		// Now we jump to 'main' call.
 		XIS::PUT,                                // Make room for function return value.
 		XIS::PUTI, XIS::PUT, XIS::ADD,           // Save return address with offset to return after function call.
-		XIS::PUT,                                // Put function parameters on stack.
-		XIS::PUT,                                // Put function parameters on stack.
+		XIS::PUT, XIS::RLB, XIS::AT,             // argc
+		XIS::PUT, XIS::RLB, XIS::AT,             // argv
 		XIS::PUT, XIS::RLB, XIS::AT,             // Put 'main' address on stack.
 		XIS::JMP,                                // Jump to 'main'.
 
@@ -622,7 +681,7 @@ CC0_UTEST_BEGIN(xb_vm_fn_call_return)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	call_xb(m, binary, out.binary.size);
 	for (unsigned i = 0; i < sizeof(FLOW) / sizeof(U16); ++i) {
 		m.Cycle();
 		const U16 I = m.Instruction();
@@ -645,7 +704,8 @@ CC0_UTEST_BEGIN(xb_vm_fn_params_call_return)
 
 	U16 FLOW[] = {
 		// Meta instructions
-		XIS::SVB,                                // Program start.
+		XIS::SVA, XIS::PUT, XIS::SUB,
+		XIS::SVA, XIS::PUT, XIS::RLA, XIS::PUTI, XIS::PUT, XIS::SUB, XIS::MOVD, XIS::LDA,
 		XIS::PUT, XIS::RLA,                      // 'main' function pointer storage.
 		
 		// Now we go to 'fn' head.
@@ -658,8 +718,8 @@ CC0_UTEST_BEGIN(xb_vm_fn_params_call_return)
 		// Now we jump to 'main' call.
 		XIS::PUT,                                // Make room for function return value.
 		XIS::PUTI, XIS::PUT, XIS::ADD,           // Save return address with offset to return after function call.
-		XIS::PUT,                                // Put function parameters on stack.
-		XIS::PUT,                                // Put function parameters on stack.
+		XIS::PUT, XIS::RLB, XIS::AT,             // argc
+		XIS::PUT, XIS::RLB, XIS::AT,             // argv
 		XIS::PUT, XIS::RLB, XIS::AT,             // Put 'main' address on stack.
 		XIS::JMP,                                // Jump to 'main'.
 
@@ -689,7 +749,7 @@ CC0_UTEST_BEGIN(xb_vm_fn_params_call_return)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	call_xb(m, binary, out.binary.size);
 	for (unsigned i = 0; i < sizeof(FLOW) / sizeof(U16); ++i) {
 		m.Cycle();
 		const U16 I = m.Instruction();
@@ -712,7 +772,8 @@ CC0_UTEST_BEGIN(xb_vm_recursion)
 
 	U16 FLOW[] = {
 		// Meta instructions
-		XIS::SVB,                                // Program start.
+		XIS::SVA, XIS::PUT, XIS::SUB,
+		XIS::SVA, XIS::PUT, XIS::RLA, XIS::PUTI, XIS::PUT, XIS::SUB, XIS::MOVD, XIS::LDA,
 		XIS::PUT, XIS::RLA,                      // 'main' function pointer storage.
 		
 		// Now we go to 'fn' head.
@@ -725,8 +786,8 @@ CC0_UTEST_BEGIN(xb_vm_recursion)
 		// Now we jump to 'main' call.
 		XIS::PUT,                                // Make room for function return value.
 		XIS::PUTI, XIS::PUT, XIS::ADD,           // Save return address with offset to return after function call.
-		XIS::PUT,                                // Put function parameters on stack.
-		XIS::PUT,                                // Put function parameters on stack.
+		XIS::PUT, XIS::RLB, XIS::AT,             // argc
+		XIS::PUT, XIS::RLB, XIS::AT,             // argv
 		XIS::PUT, XIS::RLB, XIS::AT,             // Put 'main' address on stack.
 		XIS::JMP,                                // Jump to 'main'.
 
@@ -764,7 +825,7 @@ CC0_UTEST_BEGIN(xb_vm_recursion)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	call_xb(m, binary, out.binary.size);
 	for (unsigned i = 0; i < sizeof(FLOW) / sizeof(U16); ++i) {
 		m.Cycle();
 		const U16 I = m.Instruction();
@@ -787,7 +848,8 @@ CC0_UTEST_BEGIN(xb_vm_return_stmt)
 
 	U16 FLOW[] = {
 		// Meta instructions
-		XIS::SVB,                                        // Program start.
+		XIS::SVA, XIS::PUT, XIS::SUB,
+		XIS::SVA, XIS::PUT, XIS::RLA, XIS::PUTI, XIS::PUT, XIS::SUB, XIS::MOVD, XIS::LDA,
 		XIS::PUT, XIS::RLA,                              // 'main' function pointer storage.
 		
 		// Now we go to 'fn' head.
@@ -809,14 +871,13 @@ CC0_UTEST_BEGIN(xb_vm_return_stmt)
 		XIS::JMP,                                        // Jump back to call site.
 
 		// Now we end program.
-		XIS::PUT, XIS::POP,                              // Pop 'main' and 'fn' pointers from stack.
-		XIS::LDB,
-		XIS::HALT
+		XIS::SVA, XIS::PUT, XIS::RLA, XIS::PUT, XIS::RLA, XIS::AT,
+		XIS::MOVD, XIS::LDA, XIS::LDA, XIS::JMP, XIS::HALT
 	};
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	for (unsigned i = 0; i < sizeof(FLOW) / sizeof(U16); ++i) {
 		m.Cycle();
 		const U16 I = m.Instruction();
@@ -827,7 +888,7 @@ CC0_UTEST_BEGIN(xb_vm_return_stmt)
 		CC0_UTEST_ASSERT(I, ==, FLOW[i]);
 	}
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 5).u, ==, 0xfefe);
+	CC0_UTEST_ASSERT(m.Peek(globals + 1).u, ==, 0xfefe);
 }
 CC0_UTEST_END(xb_vm_return_stmt, false)
 
@@ -842,7 +903,8 @@ CC0_UTEST_BEGIN(xb_vm_fn_param_addr)
 
 	U16 FLOW[] = {
 		// Meta instructions
-		XIS::SVB,                                        // Program start.
+		XIS::SVA, XIS::PUT, XIS::SUB,
+		XIS::SVA, XIS::PUT, XIS::RLA, XIS::PUTI, XIS::PUT, XIS::SUB, XIS::MOVD, XIS::LDA,
 		XIS::PUT, XIS::RLA,                              // 'main' function pointer storage.
 		
 		// Now we go to 'fn' head.
@@ -869,14 +931,13 @@ CC0_UTEST_BEGIN(xb_vm_fn_param_addr)
 		XIS::JMP,                                        // Jump back to call site.
 
 		// Now we end program.
-		XIS::PUT, XIS::POP,                              // Pop 'main' and 'fn' pointers from stack.
-		XIS::LDB,
-		XIS::HALT
+		XIS::SVA, XIS::PUT, XIS::RLA, XIS::PUT, XIS::RLA, XIS::AT,
+		XIS::MOVD, XIS::LDA, XIS::LDA, XIS::JMP, XIS::HALT
 	};
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	for (unsigned i = 0; i < sizeof(FLOW) / sizeof(U16); ++i) {
 		m.Cycle();
 		const U16 I = m.Instruction();
@@ -887,7 +948,7 @@ CC0_UTEST_BEGIN(xb_vm_fn_param_addr)
 		CC0_UTEST_ASSERT(I, ==, FLOW[i]);
 	}
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 5).u, ==, 0xfefe);
+	CC0_UTEST_ASSERT(m.Peek(globals + 1).u, ==, 0xfefe);
 }
 CC0_UTEST_END(xb_vm_fn_param_addr, false)
 
@@ -901,9 +962,9 @@ CC0_UTEST_BEGIN(xb_vm_laddr)
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0xfefe);
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0xfefe);
 }
 CC0_UTEST_END(xb_vm_laddr, false)
 
@@ -917,10 +978,10 @@ CC0_UTEST_BEGIN(xb_vm_pre_inc)
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 11);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 5).u, ==, 11);
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 11);
+	CC0_UTEST_ASSERT(m.Peek(globals + 1).u, ==, 11);
 }
 CC0_UTEST_END(xb_vm_pre_inc, false)
 
@@ -934,10 +995,10 @@ CC0_UTEST_BEGIN(xb_vm_post_inc)
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 11);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 5).u, ==, 10);
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 11);
+	CC0_UTEST_ASSERT(m.Peek(globals + 1).u, ==, 10);
 }
 CC0_UTEST_END(xb_vm_post_inc, false)
 
@@ -951,10 +1012,10 @@ CC0_UTEST_BEGIN(xb_vm_pre_dec)
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 9);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 5).u, ==, 9);
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 9);
+	CC0_UTEST_ASSERT(m.Peek(globals + 1).u, ==, 9);
 }
 CC0_UTEST_END(xb_vm_pre_dec, false)
 
@@ -968,10 +1029,10 @@ CC0_UTEST_BEGIN(xb_vm_post_dec)
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 9);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 5).u, ==, 10);
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 9);
+	CC0_UTEST_ASSERT(m.Peek(globals + 1).u, ==, 10);
 }
 CC0_UTEST_END(xb_vm_post_dec, false)
 
@@ -986,10 +1047,10 @@ CC0_UTEST_BEGIN(xb_vm_comp_add)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 123+5)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 123+5)
 }
 CC0_UTEST_END(xb_vm_comp_add, false)
 
@@ -1004,10 +1065,10 @@ CC0_UTEST_BEGIN(xb_vm_comp_sub)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 123 - 5)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 123 - 5)
 }
 CC0_UTEST_END(xb_vm_comp_sub, false)
 
@@ -1022,10 +1083,10 @@ CC0_UTEST_BEGIN(xb_vm_comp_mul)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 123*5)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 123*5)
 }
 CC0_UTEST_END(xb_vm_comp_mul, false)
 
@@ -1040,10 +1101,10 @@ CC0_UTEST_BEGIN(xb_vm_comp_div)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 123/5)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 123/5)
 }
 CC0_UTEST_END(xb_vm_comp_div, false)
 
@@ -1058,10 +1119,10 @@ CC0_UTEST_BEGIN(xb_vm_comp_mod)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 123%5)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 123%5)
 }
 CC0_UTEST_END(xb_vm_comp_mod, false)
 
@@ -1076,10 +1137,10 @@ CC0_UTEST_BEGIN(xb_vm_comp_and)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 123&5)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 123&5)
 }
 CC0_UTEST_END(xb_vm_comp_and, false)
 
@@ -1094,10 +1155,10 @@ CC0_UTEST_BEGIN(xb_vm_comp_or)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 123|5)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 123|5)
 }
 CC0_UTEST_END(xb_vm_comp_or, false)
 
@@ -1112,10 +1173,10 @@ CC0_UTEST_BEGIN(xb_vm_comp_xor)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 123^5)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 123^5)
 }
 CC0_UTEST_END(xb_vm_comp_xor, false)
 
@@ -1130,10 +1191,10 @@ CC0_UTEST_BEGIN(xb_vm_comp_lsh)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 123<<5)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 123<<5)
 }
 CC0_UTEST_END(xb_vm_comp_lsh, false)
 
@@ -1148,10 +1209,10 @@ CC0_UTEST_BEGIN(xb_vm_comp_rsh)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 123>>5)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 123>>5)
 }
 CC0_UTEST_END(xb_vm_comp_rsh, false)
 
@@ -1166,10 +1227,10 @@ CC0_UTEST_BEGIN(xb_vm_while_break)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0xfefe)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0xfefe)
 }
 CC0_UTEST_END(xb_vm_while_break, false)
 
@@ -1184,10 +1245,10 @@ CC0_UTEST_BEGIN(xb_vm_while_continue)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 0xfefe)
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 0xfefe)
 }
 CC0_UTEST_END(xb_vm_while_continue, false)
 
@@ -1202,10 +1263,10 @@ CC0_UTEST_BEGIN(xb_vm_def_fn)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 5).u, ==, 0xfefe)
+	CC0_UTEST_ASSERT(m.Peek(globals + 1).u, ==, 0xfefe)
 }
 CC0_UTEST_END(xb_vm_def_fn, false)
 
@@ -1220,10 +1281,10 @@ CC0_UTEST_BEGIN(xb_vm_undef_fn)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 5).u, ==, 0xfefe)
+	CC0_UTEST_ASSERT(m.Peek(globals + 1).u, ==, 0xfefe)
 }
 CC0_UTEST_END(xb_vm_undef_fn, false)
 
@@ -1240,10 +1301,10 @@ CC0_UTEST_BEGIN(xb_vm_static_arr)
 	
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
 
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 5).u, ==, 0xfefe)
+	CC0_UTEST_ASSERT(m.Peek(globals + 1).u, ==, 0xfefe)
 }
 CC0_UTEST_END(xb_vm_static_arr, false)
 
@@ -1257,10 +1318,10 @@ CC0_UTEST_END(xb_vm_static_arr, false)
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 11);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 6).u, ==, 11);
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 11);
+	CC0_UTEST_ASSERT(m.Peek(globals + 2).u, ==, 11);
 }
 CC0_UTEST_END(xb_vm_pre_inc_redir, false)
 
@@ -1274,9 +1335,9 @@ CC0_UTEST_BEGIN(xb_vm_post_inc_redir)
 	CC0_UTEST_ASSERT(out.errors, ==, 0);
 	Computer m(true);
 	m.PowerOn();
-	m.BootDisk(binary, out.binary.size);
+	const U16 globals = call_xb(m, binary, out.binary.size);
 	m.Run(1000);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 4).u, ==, 11);
-	CC0_UTEST_ASSERT(m.Peek(out.binary.size + 6).u, ==, 10);
+	CC0_UTEST_ASSERT(m.Peek(globals).u, ==, 11);
+	CC0_UTEST_ASSERT(m.Peek(globals + 2).u, ==, 10);
 }
 CC0_UTEST_END(xb_vm_post_inc_redir, false)*/

@@ -119,8 +119,7 @@ struct xtoken
 	};
 };
 
-const signed X_TOKEN_COUNT = 105;
-const token X_TOKENS[X_TOKEN_COUNT] = {
+const token X_TOKENS[] = {
 	new_keyword ("nop",                     3, XIS::NOP),
 	new_keyword ("at",                      2, XIS::AT),
 	new_keyword ("set",                     3, xtoken::KEYWORD_INSTRUCTION_SET),
@@ -179,6 +178,7 @@ const token X_TOKENS[X_TOKEN_COUNT] = {
 	new_keyword("ofb",                      3, XIS::OFB),
 	new_keyword("ofc",                      3, XIS::OFC),
 	new_keyword("wfi",                      3, XIS::WFI),
+	new_keyword("halt",                     4, XIS::HALT),
 
 	new_operator("@",                       1, xtoken::OPERATOR_DIRECTIVE_AT),
 	new_operator("&",                       1, xtoken::OPERATOR_DIRECTIVE_ADDR),
@@ -234,7 +234,7 @@ const token X_TOKENS[X_TOKEN_COUNT] = {
 
 static token xasm_lex(lexer *l)
 {
-	return lex(l, X_TOKENS, X_TOKEN_COUNT);
+	return lex(l, X_TOKENS, sizeof(X_TOKENS) / sizeof(X_TOKENS[0]));
 }
 
 static token peek(xcc_parser *p)

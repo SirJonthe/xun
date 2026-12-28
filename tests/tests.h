@@ -15,6 +15,8 @@ std::string buffer_file(const std::string &filename);
 
 void clear_mem(XWORD *mem, unsigned size);
 
+U16 call_xb(Computer &m, const XWORD *binary, U16 size);
+
 void print_bin(XWORD *binary, U16 binary_size);
 
 void print_instr(XWORD *binary, U16 binary_size);

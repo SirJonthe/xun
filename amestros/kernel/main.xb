@@ -17,5 +17,7 @@ main(a,b)
 
 	sh_start(); // [ ] This should actually be "read some settings file to see what to boot", and "sh" should just be a program like any other.
 
+	asm { halt. } // This is not a normal program, and needs to halt the machine right as it terminates.
+
 	return 0;
 }
