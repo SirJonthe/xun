@@ -11,12 +11,12 @@
 class Disk
 {
 private:
-	uint8_t  *m_data; // The data.
-	uint32_t  m_size; // The number of bytes in the data array.
+	XWORD    *m_data; // The data, addressed as XUN words.
+	uint32_t  m_size; // The number of words in the data array.
 
 public:
 	/// @brief Initializes a Disk.
-	/// @param size The number of bytes in the data storage.
+	/// @param size The number of XUN words in the data storage.
 	explicit Disk(uint32_t size);
 
 	/// @brief Cleans up used resources.
@@ -24,25 +24,29 @@ public:
 
 	/// @brief Reads from the data storage and returns the data read.
 	/// @param i The memory location to read from.
-	/// @return The 16-bit value that was read.
-	uint8_t Read(Addr32 i);
+	/// @return The XUN word that was read.
+	XWORD Read(Addr32 i);
+
+	bool TryRead(Addr32 i, XWORD &data) const;
 
 	/// @brief Writes data to the data storage.
 	/// @param i The memory location to write to.
 	/// @param data The data to write to the speficied memory location.
-	void Write(Addr32 i, uint8_t data);
+	void Write(Addr32 i, XWORD data);
 
-	/// @brief Returns the capacity of the disk in bytes.
-	/// @return The capacity of the disk in bytes.
+	bool TryWrite(Addr32 i, XWORD data);
+
+	/// @brief Returns the capacity of the disk in XUN words.
+	/// @return The capacity of the disk in XUN words.
 	uint32_t GetCapacity( void ) const;
 
 	/// @brief Return the raw data array of the disk.
 	/// @return The raw data array of the disk.
-	uint8_t *GetData( void );
+	XWORD *GetData( void );
 
 	/// @brief Return the raw data array of the disk.
 	/// @return The raw data array of the disk.
-	const uint8_t *GetData( void ) const;
+	const XWORD *GetData( void ) const;
 };
 
 /// @brief Represents a device that can store data persistently.
@@ -53,6 +57,12 @@ public:
 		MSG_TYPE_READ  = 0xf00d,
 		MSG_TYPE_WRITE = 0xfeed,
 		MSG_TYPE_INFO  = 0xbead
+	};
+	enum ErrorCode {
+		ERROR_NONE       = 0,
+		ERROR_NO_MEDIA   = 1,
+		ERROR_BAD_PACKET = 2,
+		ERROR_BOUNDS     = 3
 	};
 
 private:
@@ -70,13 +80,15 @@ public:
 
 	/// @brief Reads from the data storage and returns the data read.
 	/// @param i The memory location to read from.
-	/// @return The 8-bit value that was read.
-	uint8_t Read(Addr32 i);
+	/// @return The XUN word that was read.
+	XWORD Read(Addr32 i);
+	bool TryRead(Addr32 i, XWORD &data) const;
 
 	/// @brief Writes data to the data storage.
 	/// @param i The memory location to write to.
 	/// @param data The data to write to the speficied memory location.
-	void Write(Addr32 i, uint8_t data);
+	void Write(Addr32 i, XWORD data);
+	bool TryWrite(Addr32 i, XWORD data);
 
 	/// @brief Determines if there is an attachment in this reader.
 	/// @return True if there is an attachment.
@@ -93,6 +105,9 @@ public:
 	/// @brief Returns the capacity of the attached disk in words.
 	/// @return The capacity of the attached disk in words.
 	uint32_t GetCapacity( void ) const;
+
+private:
+	void SendError(const Device::Packet &request, U16 code, Addr32 location, U16 count);
 };
 
 #endif // XDISK_H

@@ -1,4 +1,8 @@
-const NULL         = 0; // Null value.
-const TRUE         = 1; // Boolean true.
-const FALSE        = 0; // Boolean false.
+/// @brief Null pointer/value.
+const NULL         = 0;
+/// @brief Boolean true value.
+const TRUE         = 1;
+/// @brief Boolean false value.
+const FALSE        = 0;
+/// @brief Conventional successful process exit status.
 const EXIT_SUCCESS = 0;

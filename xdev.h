@@ -112,6 +112,7 @@ private:
 	U16           m_message_id_counter;       // A counter to give each message a unique ID. Note that messages split up over several packets carry the same message ID.
 	bool          m_power;                    // The power state of the device.
 	bool          m_wait_for_input;           // When true, the device does not cycle, and just checks for unhandled messages on the message queue. If there are messages, the flag is set to false.
+	U16           m_error;
 
 private:
 	/// @brief 
@@ -195,6 +196,10 @@ protected:
 	virtual void DoInput( void );
 
 public:
+	void SetDeviceError(U16 code);
+	U16 GetDeviceError( void ) const;
+	void ClearDeviceError( void );
+
 	/// @brief Creates a new Device object.
 	/// @param name The hardware name.
 	/// @param HWID The hardware ID. Must be unique.

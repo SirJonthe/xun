@@ -1,4 +1,6 @@
+/// @brief Number of XUN words in the firmware font atlas.
 const FONT_ATLAS_SIZE_WORDS = 380;
+/// @brief Packed firmware font atlas.
 static FONT_ATLAS[FONT_ATLAS_SIZE_WORDS] = {
 	0xfffb, 0xfbfb, 0xfffb, 0xffff, 0xffeb, 0xebff,
 	0xffff, 0xffff, 0xffeb, 0xc1eb, 0xc1eb, 0xffff,
@@ -66,12 +68,20 @@ static FONT_ATLAS[FONT_ATLAS_SIZE_WORDS] = {
 	0xc1c1, 0xffff
 };
 
-const FONT_ATLAS_CHAR_WIDTH_COUNT  =   1; // The number of glyphs in the atlas in the X axis.
-const FONT_ATLAS_CHAR_HEIGHT_COUNT =  95; // The number of glyphs in the atlas in the Y axis.
-const FONT_CHAR_PX_WIDTH           =   6; // The number of pixels in the glyph in the X axis.
-const FONT_CHAR_PX_HEIGHT          =   8; // The number of pixels in the glyph in the Y axis.
-const FONT_CELL_PX_WIDTH           =   8; // The number of pixels in the glyph (including unused pixels) in the X axis.
-const FONT_CELL_PX_HEIGHT          =   8; // The number of pixels in the glyph (including unused pixels) in the Y axis.
+/// @brief Number of glyph columns in the atlas.
+const FONT_ATLAS_CHAR_WIDTH_COUNT  =   1;
+/// @brief Number of glyph rows in the atlas.
+const FONT_ATLAS_CHAR_HEIGHT_COUNT =  95;
+/// @brief Glyph width in pixels.
+const FONT_CHAR_PX_WIDTH           =   6;
+/// @brief Glyph height in pixels.
+const FONT_CHAR_PX_HEIGHT          =   8;
+/// @brief Cell width in pixels, including unused pixels.
+const FONT_CELL_PX_WIDTH           =   8;
+/// @brief Cell height in pixels, including unused pixels.
+const FONT_CELL_PX_HEIGHT          =   8;
 
+/// @brief First ASCII code represented by the atlas.
 const FONT_CHAR_ASCII_START =  33;
+/// @brief Last ASCII code represented by the atlas.
 const FONT_CHAR_ASCII_END   = 126;

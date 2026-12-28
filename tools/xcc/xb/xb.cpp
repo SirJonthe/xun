@@ -3085,6 +3085,9 @@ static bool try_file(xcc_parser_state ps, const chars::view &wd, const chars::vi
 {
 	const unsigned symbol_start = ps.p->scopes.count;
 	const bool translation_unit = ps.translation_unit;
+	if (translation_unit) {
+		ps.p->translation_unit = ++ps.p->next_translation_unit;
+	}
 	ps.translation_unit = false;
 	const bool header_file =
 		(ext.len == 3 && ext.str != NULL && ext.str[1] == 'x' && ext.str[2] == 'h') ||
@@ -3360,6 +3363,7 @@ static bool add_main(xcc_parser *p)
 	if (sym == NULL) {
 		return false;
 	}
+	sym->exported = true;
 	sym->param_count = 2; // argc, argv
 	return
 		emit_empty_symbol_storage(p, sym)  &&

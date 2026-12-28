@@ -179,11 +179,13 @@ xcc_parser xcc_init_parser(lexer l, xcc_binary bin_mem, xcc_symbol *sym_mem, U16
 			0
 		},
 		empty_chars(),
-		xcc_filesums{
+	xcc_filesums{
 			file_mem,
 			file_capacity,
 			0
-		}
+		},
+		0,
+		0
 	};
 	return p;
 }
@@ -250,18 +252,29 @@ bool xcc_write_rel(xcc_parser *p, const xcc_symbol *sym, U16 offset)
 		);
 }
 
+static bool xcc_symbol_visible(const xcc_symbol &sym, const xcc_parser *p)
+{
+	return sym.scope_index != 0 ||
+		sym.exported ||
+		sym.translation_unit == p->translation_unit;
+}
+
 xcc_symbol *xcc_find_symbol(const chars &name, xcc_parser *p, bool reverse_search)
 {
 	const unsigned name_char_count = xcc_chcount(name.str);
 	if (!reverse_search) {
 		for (signed i = p->scopes.count - 1; i >= 0; --i) {
-			if (xcc_strcmp(name.str, name_char_count, p->scopes.symbols[i].tok.text.str, xcc_chcount(p->scopes.symbols[i].tok.text.str))) {
+			const xcc_symbol &sym = p->scopes.symbols[i];
+			if (xcc_symbol_visible(sym, p) &&
+			    xcc_strcmp(name.str, name_char_count, sym.tok.text.str, xcc_chcount(sym.tok.text.str))) {
 				return p->scopes.symbols + i;
 			}
 		}
 	} else {
 		for (signed i = 0; i < p->scopes.count; ++i) {
-			if (xcc_strcmp(name.str, name_char_count, p->scopes.symbols[i].tok.text.str, xcc_chcount(p->scopes.symbols[i].tok.text.str))) {
+			const xcc_symbol &sym = p->scopes.symbols[i];
+			if (xcc_symbol_visible(sym, p) &&
+			    xcc_strcmp(name.str, name_char_count, sym.tok.text.str, xcc_chcount(sym.tok.text.str))) {
 				return p->scopes.symbols + i;
 			}
 		}
@@ -314,7 +327,8 @@ xcc_symbol *xcc_add_symbol(const token &tok, unsigned storage, xcc_parser *p, U1
 	const unsigned name_char_count = xcc_chcount(tok.text.str);
 	if (name_char_count > 0) {
 		for (signed i = p->scopes.count - 1; i >= 0 && p->scopes.symbols[i].scope_index == p->scopes.scope; --i) {
-			if (xcc_strcmp(p->scopes.symbols[i].tok.text.str, xcc_chcount(p->scopes.symbols[i].tok.text.str), tok.text.str, name_char_count)) {
+			if (xcc_symbol_visible(p->scopes.symbols[i], p) &&
+			    xcc_strcmp(p->scopes.symbols[i].tok.text.str, xcc_chcount(p->scopes.symbols[i].tok.text.str), tok.text.str, name_char_count)) {
 				xcc_set_error(p, tok, xcc_error::REDEF, p->file, __FILE__, __LINE__);
 				return NULL;
 			}
@@ -334,6 +348,7 @@ xcc_symbol *xcc_add_symbol(const token &tok, unsigned storage, xcc_parser *p, U1
 	sym.file        = p->file;
 	sym.exported    = false;
 	sym.is_array    = false;
+	sym.translation_unit = p->translation_unit;
 	switch (storage) {
 	case xcc_symbol::STORAGE_PARAM:
 	case xcc_symbol::STORAGE_LIT:

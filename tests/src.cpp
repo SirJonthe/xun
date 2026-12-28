@@ -2,19 +2,21 @@
 #include "../hw/xkb.h"
 #include "../hw/xout.h"
 
-CC0_UTEST_BEGIN(xb_compile_firmware)
+CC0_UTEST_BEGIN(xb_compile_amestros)
 {
 	const chars::view source_files[] = {
-		chars::view{"xun/amestros/kernel/time.xb", 27, 0},
-		chars::view{"xun/amestros/kernel/device.xb", 29, 0},
-		chars::view{"xun/amestros/kernel/syscall.xb", 30, 0},
-		chars::view{"xun/amestros/kernel/string.xb", 29, 0},
-		chars::view{"xun/amestros/kernel/stdio.xb", 28, 0},
-		chars::view{"xun/amestros/kernel/shell.xb", 28, 0},
+		chars::view{"xun/amestros/kernel/main.xb",     27, 0},
+		chars::view{"xun/amestros/kernel/time.xb",     27, 0},
+		chars::view{"xun/amestros/kernel/device.xb",   29, 0},
+		chars::view{"xun/amestros/kernel/syscall.xb",  30, 0},
+		chars::view{"xun/amestros/kernel/string.xb",   29, 0},
+		chars::view{"xun/amestros/kernel/stdio.xb",    28, 0},
+		chars::view{"xun/amestros/kernel/shell.xb",    28, 0},
 		chars::view{"xun/amestros/kernel/firmware.xb", 31, 0},
-		chars::view{"xun/amestros/kernel/main.xb", 27, 0}
+		chars::view{"xun/amestros/kernel/disk.xb",     28, 0},
+		chars::view{"xun/amestros/kernel/fs.xb",       25, 0}
 	};
-	XWORD binary[16384];
+	XWORD binary[32768];
 	clear_mem(binary, sizeof(binary) / sizeof(XWORD));
 	xcc_out n = xb(
 		source_files, sizeof(source_files) / sizeof(source_files[0]),
@@ -26,7 +28,7 @@ CC0_UTEST_BEGIN(xb_compile_firmware)
 	CC0_UTEST_ASSERT(n.errors, ==, 0);
 	CC0_UTEST_ASSERT(n.binary.size, >, 0);
 }
-CC0_UTEST_END(xb_compile_firmware, false)
+CC0_UTEST_END(xb_compile_amestros, false)
 
 CC0_UTEST_BEGIN(xb_source_symbols_are_private)
 {
@@ -44,6 +46,22 @@ CC0_UTEST_BEGIN(xb_source_symbols_are_private)
 }
 CC0_UTEST_END(xb_source_symbols_are_private, false)
 
+CC0_UTEST_BEGIN(xb_private_symbols_may_share_names)
+{
+	const chars::view source_files[] = {
+		chars::view{"xun/tests/src/private_duplicate_a.xb", 36, 0},
+		chars::view{"xun/tests/src/private_duplicate_b.xb", 36, 0}
+	};
+	XWORD binary[256];
+	xcc_out out = xb(
+		source_files, 2, LIBB,
+		xcc_binary{binary, sizeof(binary) / sizeof(XWORD)}
+	);
+	print_err(out);
+	CC0_UTEST_ASSERT(out.errors, ==, 0);
+}
+CC0_UTEST_END(xb_private_symbols_may_share_names, false)
+
 CC0_UTEST_BEGIN(xb_shell_command_dispatch)
 {
 	const char CODE[] = R"(
@@ -58,6 +76,12 @@ CC0_UTEST_BEGIN(xb_shell_command_dispatch)
 		d_require_hw(id, from_port) { return 0; }
 		d_printf(format, values) {}
 		d_gets(buf, n) { return 0; }
+		fopen(path, flags) { return 0; }
+		fclose(fp) { return 0; }
+		feof(fp) { return 0; }
+		fread(buffer, count, fp) { return 0; }
+		fprint(fp, text) { return 0; }
+		fprintf(fp, format, values) { return 0; }
 		d_init_monitor(mode) {}
 		d_init_monitor_txtmode() {}
 		d_monitor_getxy(x_ptr, y_ptr) {}
@@ -96,10 +120,17 @@ CC0_UTEST_BEGIN(xb_shell_power_control)
 			#include "xun/amestros/kernel/time.xb"
 			#include "xun/amestros/kernel/device.xb"
 			#include "xun/amestros/kernel/firmware.xb"
-			#include "xun/amestros/kernel/syscall.xb"
 			#include "xun/amestros/kernel/string.xb"
-			#include "xun/amestros/kernel/stdio.xb"
 			#include "xun/amestros/kernel/shell.xb"
+			printf(format, values) { return 0; }
+			gets(buf, n) { return 0; }
+			fopen(path, flags) { return 0; }
+			fclose(fp) { return 0; }
+			feof(fp) { return 0; }
+			fread(buffer, count, fp) { return 0; }
+			fprint(fp, text) { return 0; }
+			fprintf(fp, format, values) { return 0; }
+			init_syscall_table() {}
 			main(a,b) {
 				auto input[] = ")") + command + R"(";
 				sh_exec_line(input, strlen(input));
@@ -132,10 +163,9 @@ CC0_UTEST_BEGIN(xb_keyboard_burst)
 		auto first[16], second[16];
 		#include "xun/amestros/kernel/time.xb"
 		#include "xun/amestros/kernel/device.xb"
-		#include "xun/amestros/kernel/syscall.xb"
 		#include "xun/amestros/kernel/firmware.xb"
-		#include "xun/amestros/kernel/stdio.xb"
 		#include "xun/amestros/kernel/string.xb"
+		init_syscall_table() {}
 		main(a,b) {
 			irq_init();
 			d_gets(first, sizeof(first));

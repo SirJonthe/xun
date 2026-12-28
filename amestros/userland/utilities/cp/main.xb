@@ -1,0 +1,6 @@
+#include <stdio>
+
+main(argc, argv)
+{
+	return 0;
+}

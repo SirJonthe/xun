@@ -85,6 +85,23 @@ void Device::Error(const char *msg) const
 	std::cout << GetClock() << " ERROR " << GetHWID() << ": " << msg << std::endl;
 }
 
+void Device::SetDeviceError(U16 code)
+{
+	if (code < 16) {
+		m_error |= U16(1 << code);
+	}
+}
+
+U16 Device::GetDeviceError( void ) const
+{
+	return m_error;
+}
+
+void Device::ClearDeviceError( void )
+{
+	m_error = 0;
+}
+
 void Device::Ack( void )
 {
 	return m_in_queue.Ack();
@@ -236,7 +253,7 @@ static U16 GrayCode( void )
 	return gray;
 }
 
-Device::Device(const std::string &name, U16 HWID) : m_connection(nullptr), m_in_queue(), m_name(name), m_HWID(HWID), m_DID(GrayCode()), m_clock_ns(0), m_exec_ns(0), m_external_state(0), m_message_id_counter(0), m_power(false), m_wait_for_input(false)
+Device::Device(const std::string &name, U16 HWID) : m_connection(nullptr), m_in_queue(), m_name(name), m_HWID(HWID), m_DID(GrayCode()), m_clock_ns(0), m_exec_ns(0), m_external_state(0), m_message_id_counter(0), m_error(0), m_power(false), m_wait_for_input(false)
 {
 	ClearExternalState();
 	SetCyclesPerSecond(60);
@@ -255,6 +272,7 @@ void Device::PowerOn( void )
 		m_clock_ns = 0;
 		m_exec_ns = 0;
 		m_message_id_counter = 0;
+		ClearDeviceError();
 		m_in_queue.Flush();
 		m_external_state = 0;
 		ClearExternalState();

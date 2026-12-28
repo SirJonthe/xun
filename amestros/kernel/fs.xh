@@ -1,7 +1,72 @@
-fs_open();
+/// @brief Mounts the filesystem on the internal disk reader.
+/// @return Zero on success, or a negative FS_ERR_* value.
+fs_mount( void );
 
-fs_write();
+/// @brief Opens a filesystem object.
+/// @param path Absolute, slash-separated filesystem path.
+/// @param flags Reserved for future access and creation flags.
+/// @return A non-negative OS handle, or a negative FS_ERR_* value.
+fs_open(path, flags);
 
-fs_read();
+/// @brief Reads words from an open regular file.
+/// @param handle Handle returned by fs_open.
+/// @param dst Destination buffer.
+/// @param count Maximum number of words to read.
+/// @return Number of words read, or a negative FS_ERR_* value.
+fs_read(handle, dst, count);
 
-fs_close();
+/// @brief Writes words to an open regular file.
+/// @param handle Handle returned by fs_open.
+/// @param src Source buffer.
+/// @param count Number of words to write.
+/// @return Number of words written, or a negative FS_ERR_* value.
+fs_write(handle, src, count);
+
+/// @brief Changes the current position of an open file.
+/// @param handle Handle returned by fs_open.
+/// @param position Zero-based word offset within the file.
+/// @return The new position, or a negative FS_ERR_* value.
+fs_seek(handle, position);
+
+/// @brief Checks whether an open file's position is at its end.
+/// @param handle Handle returned by fs_open.
+/// @return TRUE at or beyond EOF, FALSE otherwise, or a negative error.
+fs_eof(handle);
+
+/// @brief Closes an open filesystem handle.
+/// @param handle Handle returned by fs_open.
+/// @return Zero on success, or a negative FS_ERR_* value.
+fs_close(handle);
+
+/// @brief Retrieves the size and type of a filesystem object.
+/// @param path Absolute filesystem path.
+/// @param size_ptr Receives the size in words.
+/// @param type_ptr Receives FS_TYPE_FILE or FS_TYPE_FOLDER.
+/// @return Zero on success, or a negative FS_ERR_* value.
+fs_stat(path, size_ptr, type_ptr);
+
+/// @brief Lists the entries in a directory.
+/// @param path Absolute directory path.
+/// @param dst Destination word buffer.
+/// @param capacity Capacity of dst in words.
+/// @return Number of words written, or a negative FS_ERR_* value.
+fs_list(path, dst, capacity);
+
+/// @brief Creates an empty regular file.
+/// @param path Absolute path for the new file.
+/// @return Zero on success, or a negative FS_ERR_* value.
+fs_create(path);
+
+/// @brief Creates a directory.
+/// @param path Absolute path for the new directory.
+/// @return Zero on success, or a negative FS_ERR_* value.
+fs_mkdir(path);
+
+/// @brief Removes a file or directory.
+/// @param path Absolute path of the object to remove.
+/// @return Zero on success, or a negative FS_ERR_* value.
+fs_remove(path);
+
+/// @brief Flushes pending filesystem metadata and data.
+/// @return Zero on success, or a negative FS_ERR_* value.
+fs_sync( void );

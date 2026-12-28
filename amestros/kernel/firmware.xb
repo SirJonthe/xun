@@ -161,9 +161,6 @@ d_init_tty( void )
 	return TRUE;
 }
 
-static dig16[16] = "0123456789abcdef";
-static DIG16[16] = "0123456789ABCDEF";
-
 d_outf(port, format, values)
 {
 	if (port == PORT_UNDEF) { return FALSE; }

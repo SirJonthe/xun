@@ -7,11 +7,17 @@ print(text);
 /// @param values The lookup table of balues to print using the format text.
 printf(format, values);
 
+/// @brief Gets input from the keyboard as a text string.
+/// @param buf The buffer to store the input into.
+/// @param n The maximum size of the input buffer.
+/// @return The number of characters that were input.
+gets(buf, n);
+
 /// @brief Opens a file.
-/// @param file The name of the file to open.
-/// @param mode The mode of opening the file.
-/// @return A function pointer to the opened file. 
-fopen(file, mode);
+/// @param path The name of the file to open.
+/// @param flags The mode of opening the file.
+/// @return A file pointer to the opened file.
+fopen(path, flags);
 
 /// @brief Closes a file.
 /// @param fp The file pointer.
@@ -22,10 +28,13 @@ fclose(fp);
 /// @return 1 if the file pointer has reached the end of the file.
 feof(fp);
 
-/// @brief Reads a single character from a file.
+/// @brief Reads a specified number of words from a file into the supplied buffer.
+/// @param buffer The buffer that will contain the contents read from the file.
+/// @param count The maximum number of words to read. Can only be a maximum of 0x7FFF.
 /// @param fp The file pointer.
-/// @return The character. 0 on end of file or error.
-fgetc(fp);
+/// @warning `buffer` must have space to store at least `count` words.
+/// @return The number of words that were actually read. In the case of EOF, returns 0 or less than the requested number of words. In the case of errors, a negative number.
+fread(buffer, count, fp);
 
 /// @brief Prints text to a file.
 /// @param fp The file pointer.

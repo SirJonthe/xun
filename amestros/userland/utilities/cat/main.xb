@@ -1,0 +1,25 @@
+#include <stdio>
+
+// TODO:
+// We probably need some way for the program to know when we hit the screen limit, then way for user input, before clearing screen and writing from the top.
+
+main(argc, argv)
+{
+	auto buf[256];
+	auto i = 1;
+	while (i < argc) {
+		auto fp = fopen(argv[i]);
+		if (fp == 0) {
+			printf("file not found: \"%s\"", {argv[1]});
+			return -1;
+		}
+		auto count = 0;
+		while (signed((count = fread(buf, sizeof(buf) - 1, fp)) > 0)) {
+			buf[count] = 0;
+			printf(buf, 0);
+		}
+		fclose(fp);
+		++i;
+	}
+	return 0;
+}

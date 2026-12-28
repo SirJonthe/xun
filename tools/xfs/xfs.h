@@ -21,12 +21,11 @@ private:
 	/// @brief An entry inside a folder. An entry contains metadata about a file or folder contained within a folder.
 	struct Entry
 	{
-		Addr32   parent;    // The address of the first byte in the first block of the containing folder.
-		char     name[64];  // The name of the file/folder.
-		Addr32   loc;       // The location of the file/folder.
-		uint32_t size;      // The total size of the file/folder.
-		uint8_t  type;      // The type of the file/folder (i.e. file or folder).
-		char     unused[3]; // Unused padding (may use this for flags later).
+		Addr32   parent;    // The address of the first word in the first block of the containing folder.
+		U16      name[64];  // The name of the file/folder, one character per word.
+		Addr32   loc;       // The word location of the file/folder.
+		U16      size;      // The total size of the file/folder in words.
+		U16      type;      // The type of the file/folder (i.e. file or folder).
 	};
 
 	/// @brief A block of data which the entire XFS file system is divided into.
@@ -35,14 +34,14 @@ private:
 		/// @brief A block header containing metadata for the block.
 		struct Header
 		{
-			Addr32 next;      // The location of the next block. 0 indicates that there is no next block.
-			Addr32 prev;      // The location of the previous block. 0 indicates that there is no previous block.
-			Addr32 entry;     // The location of the index entry in the parent folder.
+		Addr32 next;      // The word location of the next block. 0 indicates that there is no next block.
+		Addr32 prev;      // The word location of the previous block. 0 indicates that there is no previous block.
+		Addr32 entry;     // The word location of the index entry in the parent folder.
 			U16    size;      // The occupied space of the current block excluding the header. This will be 0 if the block is unoccupied.
-			char   unused[2]; // Unused padding (may use this for flags later).
+			U16    unused;     // Unused padding (may use this for flags later).
 		} header; // The header of the block.
 		union {
-			uint8_t bin[512 - sizeof(Header)];        // File data.
+			U16    bin[(256 * sizeof(XWORD) - sizeof(Header)) / sizeof(U16)]; // File data.
 			Entry   rec[sizeof(bin) / sizeof(Entry)]; // Folder data.
 		} data;
 	};
@@ -120,7 +119,7 @@ private:
 	/// @param x The byte to write.
 	/// @param p_entry The entry of this folder inside the parent folder data.
 	/// @return True if there is space to write to the disk.
-	bool Write(uint8_t x, Entry *p_entry);
+	bool Write(U16 x, Entry *p_entry);
 	
 	/// @brief Writes an intermediary file representation to disk in XFS format.
 	/// @param file The file to write.
@@ -155,14 +154,14 @@ private:
 
 	/// @brief Returns an absolute pointer into disk memory given an address offset.
 	/// @tparam type_t The type to cast the absolute pointer to.
-	/// @param  addr The relative offset into the memory, in bytes.
+	/// @param  addr The relative offset into the memory, in words.
 	/// @return The absolute pointer.
 	template < typename type_t >
 	type_t *GetPtr(uint32_t addr);
 
 	/// @brief Returns an absolute pointer into disk memory given an address offset.
 	/// @tparam type_t The type to cast the absolute pointer to.
-	/// @param  addr The relative offset into the memory, in bytes.
+	/// @param  addr The relative offset into the memory, in words.
 	/// @return The absolute pointer.
 	template < typename type_t >
 	const type_t *GetPtr(uint32_t addr) const;
@@ -176,6 +175,7 @@ private:
 	/// @param addr The 32-bit number.
 	/// @return The bank and location.
 	Addr32 ToAddr32(uint32_t addr) const;
+	std::string Name(const U16 *name) const;
 
 	/// @brief A linked list of blocks that have been recursively scanned during a health check.
 	struct IntegrityNode
@@ -243,10 +243,9 @@ public:
 template < typename type_t >
 bool XFSUtility::Write(const type_t &data, Entry *p_entry)
 {
-	// TODO: We need to specialize this on built-in data types to take endianness into account.
-	const uint8_t *bytes = reinterpret_cast<const uint8_t*>(&data);
-	for (uint32_t i = 0; i < sizeof(data); ++i) {
-		if (!Write(bytes[i], p_entry)) {
+	const U16 *words = reinterpret_cast<const U16*>(&data);
+	for (uint32_t i = 0; i < sizeof(data) / sizeof(U16); ++i) {
+		if (!Write(words[i], p_entry)) {
 			return false;
 		}
 	}
@@ -256,14 +255,14 @@ bool XFSUtility::Write(const type_t &data, Entry *p_entry)
 template < typename type_t >
 type_t *XFSUtility::GetPtr(uint32_t addr)
 {
-	if (m_blocks == nullptr || sizeof(XFSBlock) * m_num_blocks < addr) { return nullptr; }
+	if (m_blocks == nullptr || addr + sizeof(type_t) / sizeof(XWORD) > m_disk->GetCapacity()) { return nullptr; }
 	return reinterpret_cast<type_t*>(m_disk->GetData() + addr);
 }
 
 template < typename type_t >
 const type_t *XFSUtility::GetPtr(uint32_t addr) const
 {
-	if (m_blocks == nullptr || sizeof(XFSBlock) * m_num_blocks < addr) { return nullptr; }
+	if (m_blocks == nullptr || addr + sizeof(type_t) / sizeof(XWORD) > m_disk->GetCapacity()) { return nullptr; }
 	return reinterpret_cast<type_t*>(m_disk->GetData() + addr);
 }
 

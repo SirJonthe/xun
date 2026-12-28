@@ -41,6 +41,61 @@ memcpy(dst, src, n)
 	return TRUE;
 }
 
+utoa(value, dst, base)
+{
+	if (base < 2 || base > 16) {
+		dst[0] = 0;
+		return 0;
+	}
+	auto reverse[16];
+	auto n = 0;
+	while (n < 16) {
+		reverse[n] = dig16[value % base];
+		value /= base;
+		++n;
+		if (value == 0) {
+			break;
+		}
+	}
+	auto i = 0;
+	while (i < n) {
+		dst[i] = reverse[n - i - 1];
+		++i;
+	}
+	dst[n] = 0;
+	return n;
+}
+
+itoa(value, dst, base)
+{
+	if ((value & 0x8000) != 0) {
+		dst[0] = '-';
+		return utoa(0 - value, dst + 1, base) + 1;
+	}
+	return utoa(value, dst, base);
+}
+
+str_u16_hex(value, dst, uppercase)
+{
+	dst[0] = '0';
+	if (uppercase) {
+		dst[1] = 'X';
+	} else {
+		dst[1] = 'x';
+	}
+	auto i = 0;
+	while (i < 4) {
+		if (uppercase) {
+			dst[5 - i] = DIG16[value % 16];
+		} else {
+			dst[5 - i] = dig16[value % 16];
+		}
+		value /= 16;
+		++i;
+	}
+	return 6;
+}
+
 is_white(ch)
 {
 	return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';

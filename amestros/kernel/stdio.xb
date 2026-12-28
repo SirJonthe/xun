@@ -1,5 +1,8 @@
 #include "stdio.xh"
 #include "firmware.xh"
+#include "fs.xh"
+#include "def.xh"
+#include "string.xh"
 
 printf(format, values)
 {
@@ -9,4 +12,134 @@ printf(format, values)
 gets(buf, n)
 {
 	return d_gets(buf, n);
+}
+
+fopen(path, flags)
+{
+	return fs_open(path, flags);
+}
+
+fclose(fp)
+{
+	return fs_close(fp);
+}
+
+feof(fp)
+{
+	return fs_eof(fp);
+}
+
+fread(buffer, count, fp)
+{
+	return fs_read(fp, buffer, count);
+}
+
+fprint(fp, text)
+{
+	return fs_write(fp, text, strlen(text));
+}
+
+/// @brief Writes formatted-output data and accumulates the successful count.
+/// @param fp Open filesystem handle.
+/// @param data Word buffer to write.
+/// @param count Number of words to write.
+/// @param total_ptr Pointer to the accumulated output count.
+/// @return Zero on success, or a negative filesystem error.
+stdio_write(fp, data, count, total_ptr)
+{
+	auto result = fs_write(fp, data, count);
+	if (signed(result < 0)) {
+		return result;
+	}
+	total_ptr[0] += result;
+	return 0;
+}
+
+fprintf(fp, format, values)
+{
+	auto total = 0;
+	if (format == NULL) {
+		return 0;
+	}
+	if (values == NULL) {
+		return fs_write(fp, format, strlen(format));
+	}
+
+	auto start = 0;
+	auto end = 0;
+	auto val = 0;
+	auto esc = FALSE;
+	while (format[end] != 0) {
+		if (!esc && format[end] == '%') {
+			auto result = stdio_write(fp, format + start, end - start, &total);
+			if (signed(result < 0)) {
+				return result;
+			}
+			start = end + 1;
+			esc = TRUE;
+		} else if (esc) {
+			auto ch = format[end];
+			if (ch == 'd' || ch == 'i') {
+				auto dec[7];
+				auto i = itoa(values[val], dec, 10);
+				auto result = stdio_write(fp, dec, i, &total);
+				if (signed(result < 0)) {
+					return result;
+				}
+			} else if (ch == 'u') {
+				auto dec[6];
+				auto i = utoa(values[val], dec, 10);
+				auto result = stdio_write(fp, dec, i, &total);
+				if (signed(result < 0)) {
+					return result;
+				}
+			} else if (ch == 'x' || ch == 'p' || ch == 'X') {
+				auto hex[6];
+				auto result = str_u16_hex(values[val], hex, ch == 'X');
+				result = stdio_write(fp, hex, result, &total);
+				if (signed(result < 0)) {
+					return result;
+				}
+			} else if (ch == 'c') {
+				auto result = stdio_write(fp, values + val, 1, &total);
+				if (signed(result < 0)) {
+					return result;
+				}
+			} else if (ch == 's') {
+				auto result = stdio_write(fp, values[val], strlen(values[val]), &total);
+				if (signed(result < 0)) {
+					return result;
+				}
+			} else if (ch == '%') {
+				auto percent[] = "%";
+				auto result = stdio_write(fp, percent, 1, &total);
+				if (signed(result < 0)) {
+					return result;
+				}
+			} else if (ch != 'n') {
+				auto fmterr[] = "{format}";
+				auto result = stdio_write(fp, fmterr, strlen(fmterr), &total);
+				if (signed(result < 0)) {
+					return result;
+				}
+			}
+			++val;
+			start = end + 1;
+			esc = FALSE;
+		}
+		++end;
+	}
+	if (esc) {
+		auto percent[] = "%";
+		auto result = stdio_write(fp, percent, 1, &total);
+		if (signed(result < 0)) {
+			return result;
+		}
+		start = end;
+	}
+	auto result = stdio_write(fp, format + start, end - start, &total);
+	if (signed(result < 0)) {
+		return result;
+	}
+	return total;
 }

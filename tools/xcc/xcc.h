@@ -142,6 +142,7 @@ struct xcc_symbol
 	chars       file;        // The short name of the file this symbol was declared in.
 	bool        exported;    // True when the symbol was declared in a header and is visible to later translation units.
 	bool        is_array;    // True for an explicit array binding whose pointer cannot be reassigned.
+	U16         translation_unit; // The top-level source unit containing this symbol.
 };
 
 /// @brief The data structure containing the current state of declared and defined symbols in the compiler.
@@ -189,6 +190,8 @@ struct xcc_parser
 	xcc_error         error;  // The first fatal error.
 	chars             file;   // The short name of the current file.
 	xcc_filesums      fsums;  // The checksum of the currently read file.
+	U16               translation_unit; // The current top-level source unit.
+	U16               next_translation_unit; // The next top-level source-unit ID.
 };
 
 /// @brief Initializes a new parser.

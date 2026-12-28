@@ -1,5 +1,40 @@
 #include <stdlib>
 
+utoa(value, dst, base)
+{
+	if (base < 2 || base > 16) {
+		dst[0] = 0;
+		return 0;
+	}
+	auto digits[] = "0123456789abcdef";
+	auto reverse[16];
+	auto n = 0;
+	while (n < 16) {
+		reverse[n] = digits[value % base];
+		value /= base;
+		++n;
+		if (value == 0) {
+			break;
+		}
+	}
+	auto i = 0;
+	while (i < n) {
+		dst[i] = reverse[n - i - 1];
+		++i;
+	}
+	dst[n] = 0;
+	return n;
+}
+
+itoa(value, dst, base)
+{
+	if ((value & 0x8000) != 0) {
+		dst[0] = '-';
+		return utoa(0 - value, dst + 1, base) + 1;
+	}
+	return utoa(value, dst, base);
+}
+
 auto __rand_x     = 0; // Random state variable.
 auto __rand_y     = 0; // Random state variable.
 auto __rand_z     = 0; // Random state variable.

@@ -1,0 +1,152 @@
+#include "disk.xh"
+#include "device.xh"
+#include "firmware.xh"
+#include "def.xh"
+
+/// @brief Error reported by the most recent disk-driver operation.
+auto __disk_last_error = DISK_ERR_NONE;
+
+/// @brief Cached port index of the internal disk reader.
+auto __disk_port = 0xffff;
+
+/// @brief Resolves the internal disk-reader hardware port.
+/// @return The disk-reader port index.
+disk_port( void )
+{
+	if (__disk_port == 0xffff) {
+		__disk_port = d_find_hw(2, 0);
+	}
+	return __disk_port;
+}
+
+disk_error( void )
+{
+	return __disk_last_error;
+}
+
+/// @brief Waits for and validates a disk-reader response packet.
+/// @param type Expected device-specific response message type.
+/// @param header Packet header destination.
+/// @param data Packet payload destination.
+/// @return TRUE for a matching response; otherwise FALSE and updates
+/// __disk_last_error.
+disk_wait_response(type, header, data)
+{
+	if (hwwait(disk_port(), header, data) == disk_port() &&
+	    header[PACKET_HEADER_TYPE] == type) {
+		return TRUE;
+	}
+	if (header[PACKET_HEADER_TYPE] == 0 && header[PACKET_HEADER_SIZE] > 0) {
+		__disk_last_error = data[0];
+	} else if (header[PACKET_HEADER_TYPE] == 0) {
+		__disk_last_error = DISK_ERR_TIMEOUT;
+	} else {
+		__disk_last_error = DISK_ERR_BAD_PACKET;
+	}
+	return FALSE;
+}
+
+disk_capacity( void )
+{
+	auto request[1];
+	auto header[PACKET_HEADER_WORD_SIZE];
+	auto data[PACKET_PAYLOAD_CAP];
+	request[0] = 0;
+	__disk_last_error = DISK_ERR_NONE;
+	if (!hwpusht(disk_port(), DISK_MSG_INFO, request, 0, CLOCKS_PER_SEC)) {
+		__disk_last_error = DISK_ERR_TIMEOUT;
+		return -DISK_ERR_TIMEOUT;
+	}
+	if (!disk_wait_response(DISK_MSG_INFO, header, data)) {
+		return -__disk_last_error;
+	}
+	if (header[PACKET_HEADER_SIZE] < 3 || data[0] == 0) {
+		__disk_last_error = DISK_ERR_NO_MEDIA;
+		return -DISK_ERR_NO_MEDIA;
+	}
+	// The current XB interface carries a disk location in one word. Do not
+	// truncate a larger device capacity into that interface.
+	if (data[1] != 0) {
+		__disk_last_error = DISK_ERR_BOUNDS;
+		return -DISK_ERR_BOUNDS;
+	}
+	return data[2];
+}
+
+disk_read(location, dst, count)
+{
+	auto request[3];
+	auto header[PACKET_HEADER_WORD_SIZE];
+	auto data[PACKET_PAYLOAD_CAP];
+	auto done = 0;
+	auto chunk;
+	__disk_last_error = DISK_ERR_NONE;
+	while (done < count) {
+		chunk = count - done;
+		if (chunk > PACKET_PAYLOAD_CAP) {
+			chunk = PACKET_PAYLOAD_CAP;
+		}
+		if (location > 0xffff - done) {
+			__disk_last_error = DISK_ERR_BOUNDS;
+			return -__disk_last_error;
+		}
+		request[0] = 0;
+		request[1] = location + done;
+		request[2] = chunk;
+		if (!hwpusht(disk_port(), DISK_MSG_READ, request, 3, CLOCKS_PER_SEC)) {
+			__disk_last_error = DISK_ERR_TIMEOUT;
+			return -__disk_last_error;
+		}
+		if (!disk_wait_response(DISK_MSG_READ, header, data)) {
+			return -__disk_last_error;
+		}
+		if (header[PACKET_HEADER_SIZE] != chunk) {
+			__disk_last_error = DISK_ERR_BAD_PACKET;
+			return -__disk_last_error;
+		}
+		auto i = 0;
+		while (i < chunk) {
+			dst[done + i] = data[i];
+			++i;
+		}
+		done += chunk;
+	}
+	return done;
+}
+
+disk_write(location, src, count)
+{
+	auto request[PACKET_PAYLOAD_CAP];
+	auto header[PACKET_HEADER_WORD_SIZE];
+	auto data[PACKET_PAYLOAD_CAP];
+	auto done = 0;
+	auto chunk;
+	__disk_last_error = DISK_ERR_NONE;
+	while (done < count) {
+		chunk = count - done;
+		if (chunk > PACKET_PAYLOAD_CAP - 3) {
+			chunk = PACKET_PAYLOAD_CAP - 3;
+		}
+		if (location > 0xffff - done) {
+			__disk_last_error = DISK_ERR_BOUNDS;
+			return -__disk_last_error;
+		}
+		request[0] = 0;
+		request[1] = location + done;
+		request[2] = chunk;
+		auto i = 0;
+		while (i < chunk) {
+			request[i + 3] = src[done + i];
+			++i;
+		}
+		if (!hwpusht(disk_port(), DISK_MSG_WRITE, request, chunk + 3, CLOCKS_PER_SEC)) {
+			__disk_last_error = DISK_ERR_TIMEOUT;
+			return -__disk_last_error;
+		}
+		if (!disk_wait_response(DISK_MSG_WRITE, header, data)) {
+			return -__disk_last_error;
+		}
+		done += chunk;
+	}
+	return done;
+}

@@ -1,0 +1,9 @@
+private_name()
+{
+	return 2;
+}
+
+main(a,b)
+{
+	return 0;
+}

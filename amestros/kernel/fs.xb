@@ -1,1 +1,823 @@
-#include "fs.xb"
+#include "fs.xh"
+#include "disk.xh"
+#include "string.xh"
+#include "def.xh"
+
+/// @brief Number of XUN words in one on-disk filesystem block.
+const FS_BLOCK_WORDS = 256;
+/// @brief Number of words occupied by an on-disk block header.
+const FS_HEADER_WORDS = 8;
+/// @brief Number of data words available after a block header.
+const FS_DATA_WORDS = 248;
+/// @brief Number of words in one directory entry.
+const FS_ENTRY_WORDS = 70;
+/// @brief Maximum number of simultaneously open filesystem handles.
+const FS_MAX_HANDLES = 16;
+/// @brief Maximum component length, including its terminating zero word.
+const FS_MAX_NAME = 64;
+/// @brief The maximum number of words that can be read or written at any given I/O function call.
+const FS_MAX_IO_WORDS = 0x7fff;
+
+/// @brief On-disk type value for a directory.
+const FS_TYPE_FOLDER = 1;
+/// @brief On-disk type value for a regular file.
+const FS_TYPE_FILE = 2;
+
+/// @brief Invalid filesystem handle error.
+const FS_ERR_BAD_HANDLE = -1;
+/// @brief Path lookup failed because an object was not found.
+const FS_ERR_NOT_FOUND = -2;
+/// @brief An operation requiring a regular file received another type.
+const FS_ERR_NOT_FILE = -3;
+/// @brief A path or file position was invalid.
+const FS_ERR_BAD_PATH = -4;
+/// @brief The filesystem has not been mounted.
+const FS_ERR_NOT_MOUNTED = -5;
+/// @brief The requested filesystem feature is not implemented.
+const FS_ERR_UNSUPPORTED = -6;
+/// @brief A disk I/O or filesystem-format error occurred.
+const FS_ERR_IO = -7;
+/// @brief The caller's output buffer cannot hold the requested result.
+const FS_ERR_NOSPACE = -8;
+
+/// @brief TRUE after a valid filesystem mount and FALSE otherwise.
+auto __fs_mounted = FALSE;
+/// @brief Mounted disk capacity in XUN words.
+auto __fs_capacity = 0;
+/// @brief Allocation state for each OS filesystem handle.
+auto __fs_handle_used[FS_MAX_HANDLES];
+/// @brief Starting block address for each open object.
+auto __fs_handle_loc[FS_MAX_HANDLES];
+/// @brief Object size in words for each open object.
+auto __fs_handle_size[FS_MAX_HANDLES];
+/// @brief Current word position for each open object.
+auto __fs_handle_pos[FS_MAX_HANDLES];
+/// @brief On-disk object type for each open object.
+auto __fs_handle_type[FS_MAX_HANDLES];
+/// @brief Directory-entry location for each open object.
+auto __fs_handle_entry[FS_MAX_HANDLES];
+/// @brief Scratch buffer for one filesystem block.
+auto __fs_block[FS_BLOCK_WORDS];
+/// @brief Scratch buffer for one path component.
+auto __fs_name[FS_MAX_NAME];
+/// @brief Location of the most recently found directory entry.
+auto __fs_last_entry_location = 0;
+
+/// @brief Loads one filesystem block into the shared scratch buffer.
+/// @param location Starting word address of the block.
+/// @return TRUE on success, FALSE on disk I/O failure.
+fs_read_block(location)
+{
+	return disk_read(location, __fs_block, FS_BLOCK_WORDS) == FS_BLOCK_WORDS;
+}
+
+/// @brief Writes the scratch block to disk.
+/// @param location Starting word address of the block.
+/// @return TRUE on success, FALSE on disk I/O failure.
+fs_write_block(location)
+{
+	return disk_write(location, __fs_block, FS_BLOCK_WORDS) == FS_BLOCK_WORDS;
+}
+
+/// @brief Allocates and clears one free filesystem block.
+/// @return The block address, or zero when no block is available.
+fs_alloc_block( void )
+{
+	auto location = FS_BLOCK_WORDS;
+	while (location <= __fs_capacity - FS_BLOCK_WORDS) {
+		if (fs_read_block(location) &&
+		    __fs_block[0] == 0 && __fs_block[1] == 0 &&
+		    __fs_block[2] == 0 && __fs_block[3] == 0 &&
+		    __fs_block[4] == 0 && __fs_block[5] == 0 &&
+		    __fs_block[6] == 0 && __fs_block[7] == 0) {
+			memset(__fs_block, 0, FS_BLOCK_WORDS);
+			if (fs_write_block(location)) {
+				return location;
+			}
+			return 0;
+		}
+		location += FS_BLOCK_WORDS;
+	}
+	return 0;
+}
+
+/// @brief Loads the root directory entry from the filesystem root block.
+/// @param entry Destination buffer of FS_ENTRY_WORDS words.
+/// @return TRUE when a valid root entry exists.
+fs_root_entry(entry)
+{
+	if (!fs_read_block(0) || __fs_block[6] < FS_ENTRY_WORDS) {
+		return FALSE;
+	}
+	auto i = 0;
+	while (i < FS_ENTRY_WORDS) {
+		entry[i] = __fs_block[FS_HEADER_WORDS + i];
+		++i;
+	}
+	return entry[69] == FS_TYPE_FOLDER;
+}
+
+/// @brief Reads the next-block address from the loaded block header.
+/// @return The next block's word address, or zero at the end of a chain.
+fs_block_next( void )
+{
+	// The current filesystem API uses one-word block locations. A nonzero
+	// bank is therefore not representable and is treated as end-of-chain.
+	if (__fs_block[0] != 0) {
+		return 0;
+	}
+	return __fs_block[1];
+}
+
+/// @brief Copies one slash-delimited path component.
+/// @param path Null-terminated absolute path.
+/// @param index Starting index in path.
+/// @param name Destination buffer for the component.
+/// @return Index of the next unconsumed path word.
+fs_copy_component(path, index, name)
+{
+	auto n = 0;
+	while (path[index] == '/') {
+		++index;
+	}
+	while (path[index] != 0 && path[index] != '/' && n < FS_MAX_NAME - 1) {
+		name[n] = path[index];
+		++n;
+		++index;
+	}
+	name[n] = 0;
+	return index;
+}
+
+/// @brief Searches a directory block chain for a named entry.
+/// @param folder Starting directory block address.
+/// @param name Null-terminated component name.
+/// @param entry Destination buffer of FS_ENTRY_WORDS words.
+/// @return TRUE if an entry was found, otherwise FALSE.
+fs_find_entry(folder, name, entry)
+{
+	auto block = folder;
+	while (TRUE) {
+		if (!fs_read_block(block)) {
+			return FALSE;
+		}
+		auto i = FS_HEADER_WORDS;
+		while (i + FS_ENTRY_WORDS <= FS_BLOCK_WORDS &&
+		       i < FS_HEADER_WORDS + __fs_block[6]) {
+			if (__fs_block[i + 2] == 0) {
+				i += FS_ENTRY_WORDS;
+				continue;
+			}
+			auto same = TRUE;
+			auto j = 0;
+			while (j < FS_MAX_NAME) {
+				if (__fs_block[i + 2 + j] != name[j]) {
+					same = FALSE;
+					break;
+				}
+				if (name[j] == 0) {
+					break;
+				}
+				++j;
+			}
+			if (same) {
+				__fs_last_entry_location = block + i;
+				j = 0;
+				while (j < FS_ENTRY_WORDS) {
+					entry[j] = __fs_block[i + j];
+					++j;
+				}
+				return TRUE;
+			}
+			i += FS_ENTRY_WORDS;
+		}
+		block = fs_block_next();
+		if (block == 0) {
+			return FALSE;
+		}
+	}
+}
+
+/// @brief Resolves an absolute path from the filesystem root.
+/// @param path Null-terminated absolute path.
+/// @param entry Destination buffer of FS_ENTRY_WORDS words.
+/// @return TRUE if the path exists, otherwise FALSE.
+fs_lookup(path, entry)
+{
+	if (!__fs_mounted || path == NULL || path[0] != '/') {
+		return FALSE;
+	}
+	if (path[1] == 0) {
+		__fs_last_entry_location = FS_HEADER_WORDS;
+		return fs_root_entry(entry);
+	}
+	auto root[FS_ENTRY_WORDS];
+	if (!fs_root_entry(root) || root[66] != 0) {
+		return FALSE;
+	}
+	auto folder = root[67];
+	auto index = 1;
+	while (path[index] != 0) {
+		index = fs_copy_component(path, index, __fs_name);
+		if (__fs_name[0] == 0) {
+			break;
+		}
+		if (!fs_find_entry(folder, __fs_name, entry)) {
+			return FALSE;
+		}
+		if (path[index] == 0) {
+			return TRUE;
+		}
+		if (path[index + 1] == 0) {
+			return TRUE;
+		}
+		if (entry[69] != FS_TYPE_FOLDER) {
+			return FALSE;
+		}
+		if (entry[66] != 0) {
+			return FALSE;
+		}
+		folder = entry[67];
+		++index;
+	}
+	return FALSE;
+}
+
+/// @brief Resolves the parent directory and final component of a path.
+/// @param path Absolute path.
+/// @param parent_ptr Receives the parent directory block address.
+/// @param name Receives the final component name.
+/// @return TRUE when the parent directory exists.
+fs_parent(path, parent_ptr, name, parent_entry_ptr)
+{
+	if (!__fs_mounted || path == NULL || path[0] != '/' || path[1] == 0) {
+		return FALSE;
+	}
+	auto root[FS_ENTRY_WORDS];
+	if (!fs_root_entry(root) || root[66] != 0) {
+		return FALSE;
+	}
+	auto folder = root[67];
+	parent_entry_ptr[0] = FS_HEADER_WORDS;
+	auto index = 1;
+	while (path[index] != 0) {
+		index = fs_copy_component(path, index, name);
+		if (name[0] == 0) {
+			return FALSE;
+		}
+		if (path[index] == 0) {
+			parent_ptr[0] = folder;
+			return TRUE;
+		}
+		auto entry[FS_ENTRY_WORDS];
+		if (!fs_find_entry(folder, name, entry) ||
+		    entry[69] != FS_TYPE_FOLDER || entry[66] != 0) {
+			return FALSE;
+		}
+		folder = entry[67];
+		parent_entry_ptr[0] = __fs_last_entry_location;
+		++index;
+	}
+	return FALSE;
+}
+
+/// @brief Appends or reuses a directory entry slot.
+/// @param folder Starting directory block.
+/// @param entry Entry data.
+/// @param location_ptr Receives the entry's word address.
+/// @return TRUE on success, FALSE when the directory cannot be extended.
+fs_append_entry(folder, entry, location_ptr)
+{
+	auto block = folder;
+	while (TRUE) {
+		if (!fs_read_block(block)) {
+			return FALSE;
+		}
+		auto i = FS_HEADER_WORDS;
+		while (i + FS_ENTRY_WORDS <= FS_BLOCK_WORDS) {
+			if (__fs_block[i + 2] == 0) {
+				auto j = 0;
+				while (j < FS_ENTRY_WORDS) {
+					__fs_block[i + j] = entry[j];
+					++j;
+				}
+				if (i + FS_ENTRY_WORDS > FS_HEADER_WORDS + __fs_block[6]) {
+					__fs_block[6] = i + FS_ENTRY_WORDS - FS_HEADER_WORDS;
+				}
+				if (!fs_write_block(block)) {
+					return FALSE;
+				}
+				location_ptr[0] = block + i;
+				return TRUE;
+			}
+			i += FS_ENTRY_WORDS;
+		}
+		auto next = fs_block_next();
+		if (next != 0) {
+			block = next;
+			continue;
+		}
+		auto new_block = fs_alloc_block();
+		if (new_block == 0) {
+			return FALSE;
+		}
+		// Re-read the previous block because allocation uses the scratch buffer.
+		if (!fs_read_block(block)) {
+			return FALSE;
+		}
+		__fs_block[0] = 0;
+		__fs_block[1] = new_block;
+		if (!fs_write_block(block)) {
+			return FALSE;
+		}
+		memset(__fs_block, 0, FS_BLOCK_WORDS);
+		__fs_block[2] = 0;
+		__fs_block[3] = block;
+		if (!fs_write_block(new_block)) {
+			return FALSE;
+		}
+		block = new_block;
+	}
+}
+
+/// @brief Loads a file data block, allocating missing chain blocks if requested.
+/// @param handle Open file handle.
+/// @param block_i Zero-based data-block index.
+/// @param create TRUE to allocate missing blocks.
+/// @return The block address, or zero on failure.
+fs_file_block(handle, block_i, create)
+{
+	auto block = __fs_handle_loc[handle];
+	if (!fs_read_block(block)) {
+		return 0;
+	}
+	auto i = 0;
+	while (i < block_i) {
+		auto next = fs_block_next();
+		if (next == 0) {
+			if (!create) {
+				return 0;
+			}
+			auto new_block = fs_alloc_block();
+			if (new_block == 0) {
+				return 0;
+			}
+			if (!fs_read_block(block)) {
+				return 0;
+			}
+			__fs_block[0] = 0;
+			__fs_block[1] = new_block;
+			if (!fs_write_block(block)) {
+				return 0;
+			}
+			memset(__fs_block, 0, FS_BLOCK_WORDS);
+			__fs_block[2] = 0;
+			__fs_block[3] = block;
+			__fs_block[4] = 0;
+			__fs_block[5] = __fs_handle_entry[handle];
+			if (!fs_write_block(new_block)) {
+				return 0;
+			}
+			next = new_block;
+		}
+		block = next;
+		if (!fs_read_block(block)) {
+			return 0;
+		}
+		++i;
+	}
+	return block;
+}
+
+/// @brief Updates the size and location fields of an on-disk entry.
+/// @param location Entry word address.
+/// @param object_location Object's first block address.
+/// @param size Object size in words.
+/// @return TRUE on success.
+fs_update_entry(location, object_location, size)
+{
+	auto block = (location / FS_BLOCK_WORDS) * FS_BLOCK_WORDS;
+	auto offset = location % FS_BLOCK_WORDS;
+	if (offset + FS_ENTRY_WORDS > FS_BLOCK_WORDS || !fs_read_block(block)) {
+		return FALSE;
+	}
+	__fs_block[offset + 66] = 0;
+	__fs_block[offset + 67] = object_location;
+	__fs_block[offset + 68] = size;
+	return fs_write_block(block);
+}
+
+fs_mount( void )
+{
+	auto capacity = disk_capacity();
+	if (capacity < FS_BLOCK_WORDS || !fs_read_block(0)) {
+		__fs_mounted = FALSE;
+		return FS_ERR_IO;
+	}
+	if (__fs_block[6] > FS_DATA_WORDS) {
+		__fs_mounted = FALSE;
+		return FS_ERR_IO;
+	}
+	__fs_capacity = capacity;
+	__fs_mounted = TRUE;
+	auto i = 0;
+	while (i < FS_MAX_HANDLES) {
+		__fs_handle_used[i] = FALSE;
+		++i;
+	}
+	return 0;
+}
+
+fs_open(path, flags)
+{
+	auto entry[FS_ENTRY_WORDS];
+	if (!__fs_mounted) {
+		return FS_ERR_NOT_MOUNTED;
+	}
+	if (!fs_lookup(path, entry)) {
+		return FS_ERR_NOT_FOUND;
+	}
+	auto i = 0;
+	while (i < FS_MAX_HANDLES && __fs_handle_used[i]) {
+		++i;
+	}
+	if (i == FS_MAX_HANDLES) {
+		return FS_ERR_BAD_HANDLE;
+	}
+	__fs_handle_used[i] = TRUE;
+	if (entry[66] != 0) {
+		__fs_handle_used[i] = FALSE;
+		return FS_ERR_IO;
+	}
+	__fs_handle_loc[i] = entry[67];
+	__fs_handle_size[i] = entry[68];
+	__fs_handle_pos[i] = 0;
+	__fs_handle_type[i] = entry[69];
+	__fs_handle_entry[i] = __fs_last_entry_location;
+	return i;
+}
+
+fs_read(handle, dst, count)
+{
+	if (count > FS_MAX_IO_WORDS) {
+		return FS_ERR_UNSUPPORTED;
+	}
+	if (handle < 0 || handle >= FS_MAX_HANDLES || !__fs_handle_used[handle]) {
+		return FS_ERR_BAD_HANDLE;
+	}
+	if (__fs_handle_type[handle] != FS_TYPE_FILE) {
+		return FS_ERR_NOT_FILE;
+	}
+	auto left = __fs_handle_size[handle] - __fs_handle_pos[handle];
+	if (count > left) {
+		count = left;
+	}
+	auto done = 0;
+	while (done < count) {
+		if (!fs_read_block(__fs_handle_loc[handle])) {
+			if (done > 0) {
+				return done;
+			}
+			return FS_ERR_IO;
+		}
+		auto block_i = __fs_handle_pos[handle] / FS_DATA_WORDS;
+		auto offset = __fs_handle_pos[handle] % FS_DATA_WORDS;
+		auto block = __fs_handle_loc[handle];
+		while (block_i > 0) {
+			block = fs_block_next();
+			if (block == 0 || !fs_read_block(block)) {
+				if (done > 0) {
+					return done;
+				}
+				return FS_ERR_IO;
+			}
+			--block_i;
+		}
+		auto n = FS_DATA_WORDS - offset;
+		if (n > count - done) {
+			n = count - done;
+		}
+		auto i = 0;
+		while (i < n) {
+			dst[done + i] = __fs_block[FS_HEADER_WORDS + offset + i];
+			++i;
+		}
+		done += n;
+		__fs_handle_pos[handle] += n;
+	}
+	return done;
+}
+
+fs_seek(handle, position)
+{
+	if (handle < 0 || handle >= FS_MAX_HANDLES || !__fs_handle_used[handle]) {
+		return FS_ERR_BAD_HANDLE;
+	}
+	if (position < 0 || position > __fs_handle_size[handle]) {
+		return FS_ERR_BAD_PATH;
+	}
+	__fs_handle_pos[handle] = position;
+	return position;
+}
+
+fs_eof(handle)
+{
+	if (handle < 0 || handle >= FS_MAX_HANDLES || !__fs_handle_used[handle]) {
+		return FS_ERR_BAD_HANDLE;
+	}
+	return __fs_handle_pos[handle] >= __fs_handle_size[handle];
+}
+
+fs_close(handle)
+{
+	if (handle < 0 || handle >= FS_MAX_HANDLES || !__fs_handle_used[handle]) {
+		return FS_ERR_BAD_HANDLE;
+	}
+	__fs_handle_used[handle] = FALSE;
+	return 0;
+}
+
+fs_stat(path, size_ptr, type_ptr)
+{
+	auto entry[FS_ENTRY_WORDS];
+	if (!fs_lookup(path, entry)) {
+		return FS_ERR_NOT_FOUND;
+	}
+	size_ptr[0] = entry[68];
+	type_ptr[0] = entry[69];
+	return 0;
+}
+
+fs_list(path, dst, capacity)
+{
+	if (!__fs_mounted) {
+		return FS_ERR_NOT_MOUNTED;
+	}
+	auto entry[FS_ENTRY_WORDS];
+	if (!fs_lookup(path, entry)) {
+		return FS_ERR_NOT_FOUND;
+	}
+	if (entry[69] != FS_TYPE_FOLDER || entry[66] != 0) {
+		return FS_ERR_NOT_FILE;
+	}
+	auto block = entry[67];
+	auto written = 0;
+	while (block != 0) {
+		if (!fs_read_block(block)) {
+			return FS_ERR_IO;
+		}
+		auto i = FS_HEADER_WORDS;
+		while (i + FS_ENTRY_WORDS <= FS_BLOCK_WORDS &&
+		       i < FS_HEADER_WORDS + __fs_block[6]) {
+			if (__fs_block[i + 2] != 0) {
+				auto n = 0;
+				while (n < FS_MAX_NAME && __fs_block[i + 2 + n] != 0) {
+					++n;
+				}
+				if (written + n + 1 > capacity) {
+					return FS_ERR_NOSPACE;
+				}
+				auto j = 0;
+				while (j < n) {
+					dst[written + j] = __fs_block[i + 2 + j];
+					++j;
+				}
+				dst[written + n] = '\n';
+				written += n + 1;
+			}
+			i += FS_ENTRY_WORDS;
+		}
+		block = fs_block_next();
+	}
+	return written;
+}
+
+fs_write(handle, src, count)
+{
+	if (count > FS_MAX_IO_WORDS) {
+		return FS_ERR_UNSUPPORTED;
+	}
+	if (handle < 0 || handle >= FS_MAX_HANDLES || !__fs_handle_used[handle]) {
+		return FS_ERR_BAD_HANDLE;
+	}
+	if (__fs_handle_type[handle] != FS_TYPE_FILE) {
+		return FS_ERR_NOT_FILE;
+	}
+	auto done = 0;
+	while (done < count) {
+		auto block_i = __fs_handle_pos[handle] / FS_DATA_WORDS;
+		auto offset = __fs_handle_pos[handle] % FS_DATA_WORDS;
+		auto file_block = fs_file_block(handle, block_i, TRUE);
+		if (file_block == 0) {
+			if (done > 0) {
+				return done;
+			}
+			return FS_ERR_IO;
+		}
+		auto n = FS_DATA_WORDS - offset;
+		if (n > count - done) {
+			n = count - done;
+		}
+		auto i = 0;
+		while (i < n) {
+			__fs_block[FS_HEADER_WORDS + offset + i] = src[done + i];
+			++i;
+		}
+		if (offset + n > __fs_block[6]) {
+			__fs_block[6] = offset + n;
+		}
+		if (!fs_write_block(file_block)) {
+			if (done > 0) {
+				return done;
+			}
+			return FS_ERR_IO;
+		}
+		done += n;
+		__fs_handle_pos[handle] += n;
+	}
+	if (__fs_handle_pos[handle] > __fs_handle_size[handle]) {
+		__fs_handle_size[handle] = __fs_handle_pos[handle];
+		if (!fs_update_entry(__fs_handle_entry[handle],
+		                    __fs_handle_loc[handle],
+		                    __fs_handle_size[handle])) {
+			if (done > 0) {
+				return done;
+			}
+			return FS_ERR_IO;
+		}
+	}
+	return done;
+}
+
+fs_create(path)
+{
+	if (!__fs_mounted) {
+		return FS_ERR_NOT_MOUNTED;
+	}
+	auto parent = 0;
+	auto parent_entry_location = 0;
+	if (!fs_parent(path, &parent, __fs_name, &parent_entry_location)) {
+		return FS_ERR_BAD_PATH;
+	}
+	auto existing[FS_ENTRY_WORDS];
+	if (fs_find_entry(parent, __fs_name, existing)) {
+		return FS_ERR_BAD_PATH;
+	}
+	auto entry[FS_ENTRY_WORDS];
+	memset(entry, 0, FS_ENTRY_WORDS);
+	entry[0] = 0;
+	entry[1] = parent;
+	auto i = 0;
+	while (i < FS_MAX_NAME - 1 && __fs_name[i] != 0) {
+		entry[2 + i] = __fs_name[i];
+		++i;
+	}
+	entry[66] = 0;
+	entry[67] = 0;
+	entry[68] = 0;
+	entry[69] = FS_TYPE_FILE;
+	auto entry_location = 0;
+	if (!fs_append_entry(parent, entry, &entry_location)) {
+		return FS_ERR_IO;
+	}
+	auto data_block = fs_alloc_block();
+	if (data_block == 0) {
+		return FS_ERR_IO;
+	}
+	memset(__fs_block, 0, FS_BLOCK_WORDS);
+	__fs_block[4] = 0;
+	__fs_block[5] = entry_location;
+	if (!fs_write_block(data_block) ||
+	    !fs_update_entry(entry_location, data_block, 0)) {
+		return FS_ERR_IO;
+	}
+	auto parent_entry[FS_ENTRY_WORDS];
+	if (!fs_read_block((parent_entry_location / FS_BLOCK_WORDS) * FS_BLOCK_WORDS)) {
+		return FS_ERR_IO;
+	}
+	auto parent_offset = parent_entry_location % FS_BLOCK_WORDS;
+	auto j = 0;
+	while (j < FS_ENTRY_WORDS) {
+		parent_entry[j] = __fs_block[parent_offset + j];
+		++j;
+	}
+	if (!fs_update_entry(parent_entry_location, parent, parent_entry[68] + FS_ENTRY_WORDS)) {
+		return FS_ERR_IO;
+	}
+	return 0;
+}
+
+fs_mkdir(path)
+{
+	if (!__fs_mounted) {
+		return FS_ERR_NOT_MOUNTED;
+	}
+	auto parent = 0;
+	auto parent_entry_location = 0;
+	if (!fs_parent(path, &parent, __fs_name, &parent_entry_location)) {
+		return FS_ERR_BAD_PATH;
+	}
+	auto existing[FS_ENTRY_WORDS];
+	if (fs_find_entry(parent, __fs_name, existing)) {
+		return FS_ERR_BAD_PATH;
+	}
+	auto entry[FS_ENTRY_WORDS];
+	memset(entry, 0, FS_ENTRY_WORDS);
+	entry[1] = parent;
+	auto i = 0;
+	while (i < FS_MAX_NAME - 1 && __fs_name[i] != 0) {
+		entry[2 + i] = __fs_name[i];
+		++i;
+	}
+	entry[69] = FS_TYPE_FOLDER;
+	auto entry_location = 0;
+	if (!fs_append_entry(parent, entry, &entry_location)) {
+		return FS_ERR_IO;
+	}
+	auto data_block = fs_alloc_block();
+	if (data_block == 0) {
+		return FS_ERR_IO;
+	}
+	memset(__fs_block, 0, FS_BLOCK_WORDS);
+	__fs_block[4] = 0;
+	__fs_block[5] = entry_location;
+	if (!fs_write_block(data_block) ||
+	    !fs_update_entry(entry_location, data_block, 0)) {
+		return FS_ERR_IO;
+	}
+	auto parent_entry[FS_ENTRY_WORDS];
+	if (!fs_read_block((parent_entry_location / FS_BLOCK_WORDS) * FS_BLOCK_WORDS)) {
+		return FS_ERR_IO;
+	}
+	auto parent_offset = parent_entry_location % FS_BLOCK_WORDS;
+	auto j = 0;
+	while (j < FS_ENTRY_WORDS) {
+		parent_entry[j] = __fs_block[parent_offset + j];
+		++j;
+	}
+	if (!fs_update_entry(parent_entry_location, parent, parent_entry[68] + FS_ENTRY_WORDS)) {
+		return FS_ERR_IO;
+	}
+	return 0;
+}
+
+fs_remove(path)
+{
+	if (!__fs_mounted) {
+		return FS_ERR_NOT_MOUNTED;
+	}
+	auto parent = 0;
+	auto parent_entry_location = 0;
+	if (!fs_parent(path, &parent, __fs_name, &parent_entry_location)) {
+		return FS_ERR_BAD_PATH;
+	}
+	auto entry[FS_ENTRY_WORDS];
+	if (!fs_find_entry(parent, __fs_name, entry)) {
+		return FS_ERR_NOT_FOUND;
+	}
+	if (entry[68] != 0) {
+		return FS_ERR_BAD_PATH;
+	}
+	auto entry_location = __fs_last_entry_location;
+	auto object_location = entry[67];
+	auto block = (entry_location / FS_BLOCK_WORDS) * FS_BLOCK_WORDS;
+	auto offset = entry_location % FS_BLOCK_WORDS;
+	if (offset + FS_ENTRY_WORDS > FS_BLOCK_WORDS || !fs_read_block(block)) {
+		return FS_ERR_IO;
+	}
+	auto i = 0;
+	while (i < FS_ENTRY_WORDS) {
+		__fs_block[offset + i] = 0;
+		++i;
+	}
+	if (!fs_write_block(block)) {
+		return FS_ERR_IO;
+	}
+	if (object_location != 0) {
+		block = object_location;
+		while (block != 0) {
+			if (!fs_read_block(block)) {
+				return FS_ERR_IO;
+			}
+			auto next = fs_block_next();
+			memset(__fs_block, 0, FS_BLOCK_WORDS);
+			if (!fs_write_block(block)) {
+				return FS_ERR_IO;
+			}
+			block = next;
+		}
+	}
+	if (fs_read_block((parent_entry_location / FS_BLOCK_WORDS) * FS_BLOCK_WORDS)) {
+		auto parent_offset = parent_entry_location % FS_BLOCK_WORDS;
+		auto parent_size = __fs_block[parent_offset + 68];
+		if (parent_size >= FS_ENTRY_WORDS) {
+			fs_update_entry(parent_entry_location, parent, parent_size - FS_ENTRY_WORDS);
+		}
+	}
+	return 0;
+}
+
+fs_sync( void )
+{
+	return 0;
+}

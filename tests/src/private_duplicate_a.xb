@@ -1,0 +1,4 @@
+private_name()
+{
+	return 1;
+}

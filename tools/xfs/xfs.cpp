@@ -38,7 +38,7 @@ void XFSUtility::Folder::Info(uint32_t level) const
 		for (uint32_t i = 0; i < level; ++i) {
 			std::cout << "  ";
 		}
-		std::cout << it->first << ": " << it->second.contents.size() << " bytes" << std::endl;
+		std::cout << it->first << ": " << it->second.contents.size() << " words" << std::endl;
 	}
 }
 
@@ -90,7 +90,7 @@ bool XFSUtility::NewBlock(XFSBlock *prev)
 	return true;
 }
 
-bool XFSUtility::Write(uint8_t x, Entry *p_entry)
+bool XFSUtility::Write(U16 x, Entry *p_entry)
 {
 	if (m_block_i >= m_num_blocks) {
 		return false;
@@ -98,7 +98,7 @@ bool XFSUtility::Write(uint8_t x, Entry *p_entry)
 
 	XFSBlock *block = m_blocks + m_block_i;
 
-	if (block->header.size >= sizeof(XFSBlock::data)) {
+	if (block->header.size >= sizeof(XFSBlock::data) / sizeof(U16)) {
 		if (!NewBlock(block)) {
 			return false;
 		}
@@ -137,10 +137,10 @@ XFSUtility::Entry XFSUtility::NewEntry(const std::string &name, uint8_t type, Ad
 		}
 	};
 
-	Entry entry;
+	Entry entry = {};
 	entry.parent = parent_fold_loc;
 	for (uint32_t j = 0; j < Lim::min(name.size(), 64); ++j) {
-		entry.name[j] = name[j];
+		entry.name[j] = U16(uint8_t(name[j]));
 	}
 	for (uint32_t j = Lim::min(name.size(), 64); j < 64; ++j) {
 		entry.name[j] = 0;
@@ -148,9 +148,6 @@ XFSUtility::Entry XFSUtility::NewEntry(const std::string &name, uint8_t type, Ad
 	entry.loc = Addr32{ 0, 0 };
 	entry.size = 0;
 	entry.type = type;
-	entry.unused[0] = 0;
-	entry.unused[1] = 0;
-	entry.unused[2] = 0;
 	return entry;
 }
 
@@ -179,7 +176,7 @@ bool XFSUtility::WriteFolder(const Folder &folder, Entry *p_entry)
 	for (auto i = folder.folders.begin(); i != folder.folders.end(); i++) {
 
 		// If we do not fit the entire header inside the remaining data in the block, we allocate a new block.
-		if (sizeof(XFSBlock::data) - m_blocks[m_block_i].header.size < sizeof(Entry)) {
+		if (sizeof(XFSBlock::data) / sizeof(U16) - m_blocks[m_block_i].header.size < sizeof(Entry) / sizeof(U16)) {
 			if (!NewBlock()) {
 				return false;
 			}
@@ -193,7 +190,7 @@ bool XFSUtility::WriteFolder(const Folder &folder, Entry *p_entry)
 	for (auto i = folder.files.begin(); i != folder.files.end(); i++) {
 
 		// If we do not fit the entire header inside the remaining data in the block, we allocate a new block.
-		if (sizeof(XFSBlock::data) - m_blocks[m_block_i].header.size < sizeof(Entry)) {
+		if (sizeof(XFSBlock::data) / sizeof(U16) - m_blocks[m_block_i].header.size < sizeof(Entry) / sizeof(U16)) {
 			if (!NewBlock()) {
 				return false;
 			}
@@ -207,7 +204,7 @@ bool XFSUtility::WriteFolder(const Folder &folder, Entry *p_entry)
 	
 	Entry *entry = block->data.rec;
 	for (auto i = folder.folders.begin(); i != folder.folders.end(); i++) {
-		if (entry + 1 >= block->data.rec + sizeof(block->data.rec)) {
+		if (entry + 1 >= block->data.rec + sizeof(block->data.rec) / sizeof(Entry)) {
 			block = GetPtr<XFSBlock>(block->header.next.Flat());
 			entry = block->data.rec;
 		}
@@ -218,7 +215,7 @@ bool XFSUtility::WriteFolder(const Folder &folder, Entry *p_entry)
 		++entry;
 	}
 	for (auto i = folder.files.begin(); i != folder.files.end(); i++) {
-		if (entry + 1 >= block->data.rec + sizeof(block->data.rec)) {
+		if (entry + 1 >= block->data.rec + sizeof(block->data.rec) / sizeof(Entry)) {
 			block = GetPtr<XFSBlock>(block->header.next.Flat());
 			entry = block->data.rec;
 		}
@@ -239,16 +236,16 @@ void XFSUtility::List(const XFSUtility::XFSBlock &b, uint8_t type, uint32_t leve
 	case ENTRYTYPE_FOLDER:
 		size = b.header.size;
 		entry = b.data.rec;
-		while (size >= sizeof(Entry)) {
+		while (size >= int32_t(sizeof(Entry) / sizeof(U16))) {
 			for (uint32_t i = 0; i < level; ++i) {
 				std::cout << "  ";
 			}
-			std::cout << (entry->type == ENTRYTYPE_FOLDER ? "+ " : "  ") << entry->name << " " << entry->size << " @" << entry->loc.Flat() << std::endl;
+			std::cout << (entry->type == ENTRYTYPE_FOLDER ? "+ " : "  ") << Name(entry->name) << " " << entry->size << " @" << entry->loc.Flat() << std::endl;
 			if (entry->type == ENTRYTYPE_FOLDER && entry->loc.Flat() != 0) {
 				List(*GetPtr<XFSBlock>(entry->loc.Flat()), entry->type, level + 1);
 			}
 			++entry;
-			size -= sizeof(Entry);
+			size -= sizeof(Entry) / sizeof(U16);
 		}
 
 		break;
@@ -261,7 +258,7 @@ void XFSUtility::List(const XFSUtility::XFSBlock &b, uint8_t type, uint32_t leve
 
 uint32_t XFSUtility::RelPtr(const void *ptr) const
 {
-	return uintptr_t(ptr) - uintptr_t(m_blocks);
+	return uint32_t((uintptr_t(ptr) - uintptr_t(m_blocks)) / sizeof(XWORD));
 }
 
 Addr32 XFSUtility::ToAddr32(uint32_t addr) const
@@ -269,10 +266,19 @@ Addr32 XFSUtility::ToAddr32(uint32_t addr) const
 	return Addr32{ U16(addr >> 16), U16(addr) };
 }
 
+std::string XFSUtility::Name(const U16 *name) const
+{
+	std::string result;
+	for (uint32_t i = 0; i < 64 && name[i] != 0; ++i) {
+		result.push_back(char(name[i] & 0xff));
+	}
+	return result;
+}
+
 bool XFSUtility::HealthCheckFolder(const XFSBlock *folder, const Entry *p_entry) const
 {
-	if (folder->header.size / sizeof(Entry) * sizeof(Entry) != folder->header.size) {
-		std::cout << "[ERR] XFSUtility::HealthCheck(): entry for \"" << p_entry->name << "\" size not evenly divisible by " << sizeof(Entry) << std::endl;
+	if (folder->header.size / (sizeof(Entry) / sizeof(U16)) * (sizeof(Entry) / sizeof(U16)) != folder->header.size) {
+		std::cout << "[ERR] XFSUtility::HealthCheck(): entry size not evenly divisible by " << sizeof(Entry) / sizeof(U16) << std::endl;
 		return false;
 	}
 	const Entry *e = folder->data.rec;
@@ -280,11 +286,11 @@ bool XFSUtility::HealthCheckFolder(const XFSBlock *folder, const Entry *p_entry)
 	int32_t size = folder->header.size;
 	while (size > 0) {
 		if (e->type != ENTRYTYPE_NONE && e->loc.Flat() == 0) {
-			std::cout << "[ERR] XFSUtility::HealthCheck(): entry for \"" << e->name << "\" pointing to location 0" << std::endl;
+			std::cout << "[ERR] XFSUtility::HealthCheck(): entry \"" << Name(e->name) << "\" pointing to location 0" << std::endl;
 			return false;
 		}
 		if (e->parent.Flat() != ToAddr32(RelPtr(folder)).Flat()) {
-			std::cout << "[ERR] XFSUtility::HealthCheck(): entry for \"" << e->name << "\" not pointing to parent folder start block" << std::endl;
+			std::cout << "[ERR] XFSUtility::HealthCheck(): entry \"" << Name(e->name) << "\" not pointing to parent folder start block" << std::endl;
 			return false;
 		}
 		switch (e->type) {
@@ -301,11 +307,11 @@ bool XFSUtility::HealthCheckFolder(const XFSBlock *folder, const Entry *p_entry)
 		case ENTRYTYPE_NONE:
 			break;
 		default:
-			std::cout << "[ERR] XFSUtility::HealthCheck(): entry for \"" << e->name << "\" has unsupported type: " << uint32_t(e->type) << std::endl;
+			std::cout << "[ERR] XFSUtility::HealthCheck(): entry \"" << Name(e->name) << "\" has unsupported type: " << uint32_t(e->type) << std::endl;
 			return false;
 		}
-		size -= sizeof(Entry);
-		total_size -= sizeof(Entry);
+		size -= sizeof(Entry) / sizeof(U16);
+		total_size -= sizeof(Entry) / sizeof(U16);
 		if (size <= 0 && total_size > 0) {
 			folder = GetPtr<XFSBlock>(folder->header.next.Flat());
 			size = folder->header.size;
@@ -323,23 +329,23 @@ bool XFSUtility::HealthCheckLinkedBlocks(const XFSBlock *block, const Entry *p_e
 {
 	accum_size += block->header.size;
 	if (OnStack(n, block)) {
-		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocks: entry \"" << p_entry->name << "\" is cyclical" << std::endl;
+		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocks: entry \"" << Name(p_entry->name) << "\" is cyclical" << std::endl;
 		return false;
 	}
 	if (block->header.entry.Flat() != ToAddr32(RelPtr(p_entry)).Flat()) {
-		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocks: entry \"" << p_entry->name << "\" does not link back to folder entry" << std::endl;
+		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocks: entry \"" << Name(p_entry->name) << "\" does not link back to folder entry" << std::endl;
 		return false;
 	}
 	IntegrityNode node = { n, block };
 	if (prev != nullptr && block->header.prev.Flat() != RelPtr(prev)) {
-		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocks: block prev link broken for entry \"" << p_entry->name << "\"" << std::endl;
+		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocks: block prev link broken for entry \"" << Name(p_entry->name) << "\"" << std::endl;
 		return false;
 	}
 	if (block->header.next.Flat() != 0) {
 		return HealthCheckLinkedBlocks(GetPtr<XFSBlock>(block->header.next.Flat()), p_entry, block, &node, accum_size);
 	}
 	if (accum_size != p_entry->size) {
-		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocks: scanning forwards does not yeild correct entry size (" << accum_size << " vs " << p_entry->size << ") for entry \"" << p_entry->name << "\"" << std::endl;
+		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocks: scanning forwards does not yeild correct entry size (" << accum_size << " vs " << p_entry->size << ") for entry \"" << Name(p_entry->name) << "\"" << std::endl;
 		return false;
 	}
 	return HealthCheckLinkedBlocksBackwards(block, p_entry, nullptr, nullptr, 0);
@@ -360,25 +366,25 @@ bool XFSUtility::HealthCheckLinkedBlocksBackwards(const XFSBlock *block, const E
 {
 	accum_size += block->header.size;
 	if (OnStack(n, block)) {
-		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocksBackwards: entry \"" << p_entry->name << "\" is cyclical" << std::endl;
+		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocksBackwards: entry \"" << Name(p_entry->name) << "\" is cyclical" << std::endl;
 		return false;
 	}
 	IntegrityNode node = { n, block };
 	if (next != nullptr && block->header.next.Flat() != RelPtr(next)) {
-		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocksBackwards: block next link broken for entry \"" << p_entry->name << "\"" << std::endl;
+		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocksBackwards: block next link broken for entry \"" << Name(p_entry->name) << "\"" << std::endl;
 		return false;
 	}
 	if (block->header.prev.Flat() != 0) {
 		return HealthCheckLinkedBlocksBackwards(GetPtr<XFSBlock>(block->header.prev.Flat()), p_entry, block, &node, accum_size);
 	}
 	if (accum_size != p_entry->size) {
-		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocksBackwards: scanning backwards does not yeild correct entry size (" << accum_size << " vs " << p_entry->size << ") for entry \"" << p_entry->name << "\"" << std::endl;
+		std::cout << "[ERR] XFSUtility::HealthCheckLinkedBlocksBackwards: scanning backwards does not yeild correct entry size (" << accum_size << " vs " << p_entry->size << ") for entry \"" << Name(p_entry->name) << "\"" << std::endl;
 		return false;
 	}
 	return true;
 }
 
-XFSUtility::XFSUtility(Disk &disk) : m_disk(&disk), m_blocks(GetPtr<XFSBlock>(0)), m_num_blocks((disk.GetCapacity() - 4) / sizeof(XFSBlock)), m_block_i(0)
+XFSUtility::XFSUtility(Disk &disk) : m_disk(&disk), m_blocks(reinterpret_cast<XFSBlock*>(disk.GetData())), m_num_blocks(disk.GetCapacity() / (sizeof(XFSBlock) / sizeof(XWORD))), m_block_i(0)
 {}
 
 void XFSUtility::Wipe( void )
@@ -386,7 +392,7 @@ void XFSUtility::Wipe( void )
 	if (m_disk == nullptr) { return; }
 
 	for (uint32_t i = 0; i < m_disk->GetCapacity(); ++i) {
-		m_disk->GetData()[i] = 0;
+		m_disk->GetData()[i] = XWORD{0};
 	}
 	m_block_i = UINT32_MAX;
 }

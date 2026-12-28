@@ -4,6 +4,20 @@
 const EXIT_FAILURE = -1; // Program return value representing failure.
 const EXIT_SUCCESS =  0; // Program return value representing success.
 
+/// @brief Converts a signed XUN word to a null-terminated string.
+/// @param value Signed value to convert.
+/// @param dst Destination buffer.
+/// @param base Radix from 2 through 16.
+/// @return Number of characters written, excluding the terminator.
+itoa(value, dst, base);
+
+/// @brief Converts an unsigned XUN word to a null-terminated string.
+/// @param value Unsigned value to convert.
+/// @param dst Destination buffer.
+/// @param base Radix from 2 through 16.
+/// @return Number of characters written, excluding the terminator.
+utoa(value, dst, base);
+
 /// @brief Generates a pseudo-random number.
 /// @return The pseudo-random number.
 rand( void );

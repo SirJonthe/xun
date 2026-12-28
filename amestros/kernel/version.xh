@@ -1,3 +1,6 @@
+/// @brief Major Amestros firmware version.
 const VERSION_MAJOR = 0;
+/// @brief Minor Amestros firmware version.
 const VERSION_MINOR = 1;
+/// @brief Amestros firmware patch version.
 const VERSION_PATCH = 0;

@@ -2,7 +2,7 @@
 #include "xhwids.h"
 #include "xdisk.h"
 
-Disk::Disk(uint32_t capacity) : m_data(new uint8_t[capacity]), m_size(capacity)
+Disk::Disk(uint32_t capacity) : m_data(new XWORD[capacity]), m_size(capacity)
 {}
 
 Disk::~Disk( void )
@@ -11,14 +11,34 @@ Disk::~Disk( void )
 	m_size = 0;
 }
 
-uint8_t Disk::Read(Addr32 i)
+XWORD Disk::Read(Addr32 i)
 {
-	return m_data[i.Flat() % m_size];
+	XWORD data = {};
+	TryRead(i, data);
+	return data;
 }
 
-void Disk::Write(Addr32 i, uint8_t data)
+bool Disk::TryRead(Addr32 i, XWORD &data) const
 {
-	m_data[i.Flat() % m_size] = data;
+	if (i.Flat() >= m_size) {
+		return false;
+	}
+	data = m_data[i.Flat()];
+	return true;
+}
+
+void Disk::Write(Addr32 i, XWORD data)
+{
+	TryWrite(i, data);
+}
+
+bool Disk::TryWrite(Addr32 i, XWORD data)
+{
+	if (i.Flat() >= m_size) {
+		return false;
+	}
+	m_data[i.Flat()] = data;
+	return true;
 }
 
 uint32_t Disk::GetCapacity( void ) const
@@ -26,87 +46,97 @@ uint32_t Disk::GetCapacity( void ) const
 	return m_size;
 }
 
-uint8_t *Disk::GetData( void )
+XWORD *Disk::GetData( void )
 {
 	return m_data;
 }
 
-const uint8_t *Disk::GetData( void ) const
+const XWORD *Disk::GetData( void ) const
 {
 	return m_data;
 }
 
 bool DiskReader::HandlePacket(const Device::Packet &msg) 
 {
+	const U16 size = msg.header[Packet::HEADER_SIZE];
 	switch (msg.header[Packet::HEADER_TYPE]) {
-		case Packet::TYPE_ERR:        return true;
-		case Packet::TYPE_CONNECT:    return true;
-		case Packet::TYPE_DISCONNECT: return true;
-		case Packet::TYPE_PING:       return true;
-		case Packet::TYPE_PONG:       return true;
-		case Packet::TYPE_DATA:       return true;
+		case Packet::TYPE_ERR:
+		case Packet::TYPE_CONNECT:
+		case Packet::TYPE_DISCONNECT:
+		case Packet::TYPE_PING:
+		case Packet::TYPE_PONG:
+		case Packet::TYPE_DATA:
+			return true;
 		case MSG_TYPE_READ:
-			// 2 words define the read location
-			// word 1 is the high word
-			// word 2 is the low word
 			SetExternalState(0, 1, 16);
-			if (msg.header[Packet::HEADER_SIZE] == 2) {
-				Packet r = NewPacket(MSG_TYPE_READ);
+			if (size != 3) {
+				SendError(msg, ERROR_BAD_PACKET, Addr32{0, 0}, 0);
+				return true;
+			}
+			{
 				const Addr32 loc = { msg.payload[0], msg.payload[1] };
-//				if (loc.Flat() < GetCapacity()) {
-//					uint32_t n = 2;
-//					const uint32_t next = loc + Packet::PAYLOAD_WORD_CAP - 2 < GetCapacity() ? loc + Packet::PAYLOAD_WORD_CAP - 2 : GetCapacity();
-//					for (; n < next; ++n) {
-//						r.payload[n] = Read(loc + n - 2).u;
-//					}
-//					for (; n < Packet::PAYLOAD_WORD_CAP; ++n) {
-//						r.payload[n] = 0;
-//					}
-//					r.payload[0] = (next & 0xffff0000) >> 16;
-//					r.payload[1] = (next & 0xffff);
-//					r.header[Packet::HEADER_SIZE] = next - loc;
-//					Output(r);
-//				} else {
-//					Error("Read out of bounds");
-//				}
-			} else {
-				Error("Payload size not 2");
+				const U16 count = msg.payload[2];
+				if (!HasAttachment()) {
+					SendError(msg, ERROR_NO_MEDIA, loc, count);
+				} else if (count > Packet::PAYLOAD_WORD_CAP ||
+				           loc.Flat() > GetCapacity() ||
+				           uint32_t(count) > GetCapacity() - loc.Flat()) {
+					SendError(msg, ERROR_BOUNDS, loc, count);
+				} else {
+					Packet response = NewPacket(MSG_TYPE_READ);
+					response.header[Packet::HEADER_MID] = msg.header[Packet::HEADER_MID];
+					for (U16 i = 0; i < count; ++i) {
+						XWORD value = {};
+						const uint32_t address = loc.Flat() + i;
+						m_attachment->TryRead(Addr32{U16(address >> 16), U16(address)}, value);
+						response.payload[i] = value.u;
+					}
+					response.header[Packet::HEADER_SIZE] = count;
+					Output(response);
+				}
 			}
 			return true;
 		case MSG_TYPE_WRITE:
-			// 2 words define the read location
-			// word 1 is the high word
-			// word 2 is the low word
 			SetExternalState(0, 1, 16);
-			if (msg.header[Packet::HEADER_SIZE] >= 2) {
-//				const Addr32 loc = { msg.payload[0], msg.payload[1] };
-//				if (loc < GetCapacity()) {
-//					uint32_t n = 2;
-//					const uint32_t next = loc + Packet::PAYLOAD_WORD_CAP - 2 < GetCapacity() ? loc + Packet::PAYLOAD_WORD_CAP - 2 : GetCapacity();
-//					for (; n < next; ++n) {
-//						Write(loc + n - 2, XWORD{msg.payload[n]});
-//					}
-//					Packet r = NewPacket(MSG_TYPE_WRITE);
-//					r.payload[0] = (next & 0xffff0000) >> 16;
-//					r.payload[1] = (next & 0xffff);
-//					r.header[Packet::HEADER_SIZE] = 2;
-//					Output(r);
-//				} else {
-//					Error("Write out of bounds");
-//				}
-			} else {
-				Error("Payload size not at least 2");
+			if (size < 3) {
+				SendError(msg, ERROR_BAD_PACKET, Addr32{0, 0}, 0);
+				return true;
+			}
+			{
+				const Addr32 loc = { msg.payload[0], msg.payload[1] };
+				const U16 count = msg.payload[2];
+				if (count != size - 3) {
+					SendError(msg, ERROR_BAD_PACKET, loc, count);
+				} else if (!HasAttachment()) {
+					SendError(msg, ERROR_NO_MEDIA, loc, count);
+				} else if (count > Packet::PAYLOAD_WORD_CAP - 3 ||
+				           loc.Flat() > GetCapacity() ||
+				           uint32_t(count) > GetCapacity() - loc.Flat()) {
+					SendError(msg, ERROR_BOUNDS, loc, count);
+				} else {
+					for (U16 i = 0; i < count; ++i) {
+						const uint32_t address = loc.Flat() + i;
+						m_attachment->TryWrite(Addr32{U16(address >> 16), U16(address)}, XWORD{msg.payload[i + 3]});
+					}
+					Packet response = NewPacket(MSG_TYPE_WRITE);
+					response.header[Packet::HEADER_MID] = msg.header[Packet::HEADER_MID];
+					response.payload[0] = msg.payload[0];
+					response.payload[1] = msg.payload[1];
+					response.payload[2] = count;
+					response.header[Packet::HEADER_SIZE] = 3;
+					Output(response);
+				}
 			}
 			return true;
 		case MSG_TYPE_INFO:
 			{
 				SetExternalState(0, 1, 16);
-				Packet p = NewPacket(MSG_TYPE_INFO);
-				p.payload[0] = HasAttachment();
-				p.payload[1] = (GetCapacity() & 0xff00) >> 16;
-				p.payload[2] = GetCapacity() & 0x00ff;
-				p.header[Packet::HEADER_SIZE] = 3;
-				Output(p);
+				Packet response = NewPacket(MSG_TYPE_INFO);
+				response.payload[0] = HasAttachment();
+				response.payload[1] = (GetCapacity() >> 16) & 0xffff;
+				response.payload[2] = GetCapacity() & 0xffff;
+				response.header[Packet::HEADER_SIZE] = 3;
+				Output(response);
 			}
 			return true;
 	}
@@ -118,16 +148,26 @@ DiskReader::DiskReader( void ) : Device("XERXES(tm) Data Disk Reader", XHWID_DIS
 	SetCyclesPerSecond(0);
 }
 
-uint8_t DiskReader::Read(Addr32 i)
+XWORD DiskReader::Read(Addr32 i)
 {
-	return HasAttachment() ? m_attachment->Read(i) : 0;
+	return HasAttachment() ? m_attachment->Read(i) : XWORD{0};
 }
 
-void DiskReader::Write(Addr32 i, uint8_t data)
+bool DiskReader::TryRead(Addr32 i, XWORD &data) const
+{
+	return HasAttachment() && m_attachment->TryRead(i, data);
+}
+
+void DiskReader::Write(Addr32 i, XWORD data)
 {
 	if (HasAttachment()) {
 		m_attachment->Write(i, data);
 	}
+}
+
+bool DiskReader::TryWrite(Addr32 i, XWORD data)
+{
+	return HasAttachment() && m_attachment->TryWrite(i, data);
 }
 
 bool DiskReader::HasAttachment( void ) const
@@ -152,4 +192,20 @@ void DiskReader::Eject( void )
 uint32_t DiskReader::GetCapacity( void ) const
 {
 	return HasAttachment() ? m_attachment->GetCapacity() : 0;
+}
+
+void DiskReader::SendError(const Device::Packet &request, U16 code, Addr32 location, U16 count)
+{
+	SetDeviceError(code);
+	Error("Disk request rejected");
+	Packet response = NewPacket(Packet::TYPE_ERR);
+	response.header[Packet::HEADER_MID] = request.header[Packet::HEADER_MID];
+	response.payload[0] = code;
+	response.payload[1] = request.header[Packet::HEADER_TYPE];
+	response.payload[2] = request.header[Packet::HEADER_MID];
+	response.payload[3] = location.bank;
+	response.payload[4] = location.loc;
+	response.payload[5] = count;
+	response.header[Packet::HEADER_SIZE] = 6;
+	Output(response);
 }

@@ -27,4 +27,9 @@ init_syscall_table( void )
 	syscall_table[17] = memset;
 	syscall_table[18] = memcpy;
 	syscall_table[19] = clock;
+	syscall_table[20] = fopen;
+	syscall_table[21] = fread;
+	syscall_table[22] = fprintf;
+	syscall_table[23] = fclose;
+	syscall_table[24] = feof;
 }

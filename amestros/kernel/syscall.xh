@@ -1,9 +1,11 @@
+/// @brief Fixed-address table of firmware values and callable OS services.
+/// @details Entries are populated by init_syscall_table and consumed by programs loaded after the firmware. This should be allocated as early on in the program as possible in order to make the location relatively static (mainly ABI changes will move the table around), so this file should be the first that main.xb includes, while main.xb should also be the first source file to compile.
 static syscall_table[64] = {
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-}; // A table that contains pointers and values that the firmware wants to share with programs that load after it. The table needs to be static in order to guarantee that its absolute location does not move around as the program changes.
+};
 
 /// @brief Initializes the system table with various important information such as addresses, constants, and function pointers that other programs can use.
 init_syscall_table( void );

@@ -25,4 +25,28 @@ memcpy(dst, src, n);
 /// @brief Checks if a character is a white character.
 /// @param ch The character.
 /// @returns 1/true if the character is a white character.
-//is_white(ch); // BUG [compiler]: Uncommenting this breaks gets() inputs (IRQ call table corruption?)
+is_white(ch);
+
+static dig16[16] = "0123456789abcdef";
+static DIG16[16] = "0123456789ABCDEF";
+
+/// @brief Converts a signed XUN word to a null-terminated string.
+/// @param value Signed two's-complement XUN word.
+/// @param dst Destination buffer.
+/// @param base Radix from 2 through 16.
+/// @return Number of characters written, excluding the terminator.
+itoa(value, dst, base);
+
+/// @brief Converts an unsigned XUN word to a null-terminated string.
+/// @param value Unsigned XUN word.
+/// @param dst Destination buffer.
+/// @param base Radix from 2 through 16.
+/// @return Number of characters written, excluding the terminator.
+utoa(value, dst, base);
+
+/// @brief Converts an unsigned word to a hexadecimal pointer-style string.
+/// @param value Unsigned XUN word.
+/// @param dst Destination buffer with room for six words.
+/// @param uppercase TRUE to use uppercase hexadecimal digits.
+/// @return Always six characters: 0x/0X followed by four digits.
+str_u16_hex(value, dst, uppercase);

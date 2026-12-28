@@ -1,7 +1,10 @@
+// This file is relatively sensitive to changes in memory layout, namely syscall.xh should be included at the earliest possible point in this file, and similarly, this file should be the first source file to compile.
+
 #include "syscall.xh"
 #include "firmware.xh"
 #include "shell.xh"
 #include "device.xh"
+#include "fs.xh"
 
 main(a,b)
 {
@@ -13,6 +16,7 @@ main(a,b)
 	i_print_sys_info();
 	d_init_keyboard();
 	d_init_diskreader();
+	fs_mount();
 //	s_load_bootdisk();
 
 	sh_start(); // [ ] This should actually be "read some settings file to see what to boot", and "sh" should just be a program like any other.

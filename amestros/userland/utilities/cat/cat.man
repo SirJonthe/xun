@@ -1,0 +1,8 @@
+NAME
+	cat - contatenate files and print to terminal.
+
+SYNOPSIS
+	cat [FILE]...
+
+DESCRIPTION
+	Concatenate FILE(s) to terminal.

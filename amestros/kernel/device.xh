@@ -1,3 +1,4 @@
+/// @brief Packet-header word indices.
 enum {
 	PACKET_HEADER_ID,        // The ID of the sending device.
 	PACKET_HEADER_CLOCK,     // The clock as reported by the sending device.
@@ -9,10 +10,14 @@ enum {
 	PACKET_HEADER_WORD_SIZE  // The number of words in the packet header.
 };
 
-const PACKET_SIZE        = 32; // The number of words in a full packet.
-const PACKET_PAYLOAD     = PACKET_HEADER_WORD_SIZE; // The index of the payload offset from the start of a packet.
-const PACKET_PAYLOAD_CAP = PACKET_SIZE - PACKET_HEADER_WORD_SIZE; // The number of words in a full payload.
-const PACKET_TYPE_PING   = 3; // The constant representing a ping request.
+/// @brief Number of words in a complete device packet.
+const PACKET_SIZE        = 32;
+/// @brief Payload offset from the beginning of a packet.
+const PACKET_PAYLOAD     = PACKET_HEADER_WORD_SIZE;
+/// @brief Maximum payload words in one packet.
+const PACKET_PAYLOAD_CAP = PACKET_SIZE - PACKET_HEADER_WORD_SIZE;
+/// @brief Packet type used for hardware discovery.
+const PACKET_TYPE_PING   = 3;
 
 /// @brief Returns the CPU ID (unique to the CPU architecture).
 /// @return The CPU ID.
